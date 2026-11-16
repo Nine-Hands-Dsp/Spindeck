@@ -2783,7 +2783,7 @@ juce::PopupMenu SpinContent::buildMenu()
         defSizes.addItem (120 + i, names[i], true, i == def);
     }
     size.addSeparator();
-    size.addSubMenu ("Default size (new windows)", defSizes);
+    size.addSubMenu ("Default size", defSizes);
     m.addSubMenu ("Plugin size", size, ed == nullptr || ! ed->isFullScreen());
     m.addItem (60, "Full screen", ed != nullptr, ed != nullptr && ed->isFullScreen());
 
