@@ -1,0 +1,40 @@
+SPINDECK v1.0.0 (NINE HANDS | DSP) : compiler en local
+=======================================================
+
+Ce qu'il faut installer
+-----------------------
+- CMake 3.22 ou plus récent (inclus dans Visual Studio, sinon https://cmake.org/download,
+  cocher « Add CMake to PATH »).
+- Windows : Visual Studio 2022 (Community suffit) avec la charge « Développement Desktop en C++ ».
+- macOS : Xcode (outils en ligne de commande : xcode-select --install).
+- Internet au premier lancement : CMake télécharge JUCE 8.0.15 (archive zip, sans git ni compte GitHub).
+  Sans Internet : copiez un dossier JUCE 8.0.15 dans Spindeck\JUCE (à côté de CMakeLists.txt).
+
+Windows
+-------
+Double-cliquez sur build_windows.bat.
+  -> le plugin compilé est copié dans dist\Spindeck.vst3
+  -> "build_windows.bat install" (lancé en administrateur) l'installe aussi dans
+     C:\Program Files\Common Files\VST3
+Fermez Reaper avant d'installer, puis dans Reaper : Options > Préférences > Plug-ins > VST > Re-scan.
+
+macOS
+-----
+  cd /chemin/vers/Spindeck
+  ./build_macos.sh            (ou ./build_macos.sh install)
+  -> dist/Spindeck.vst3 et dist/Spindeck.component, signés ad hoc
+
+À la main (si besoin)
+---------------------
+  cmake -B build -G "Visual Studio 17 2022" -A x64
+  cmake --build build --config Release --parallel
+  -> build\Spindeck_artefacts\Release\VST3\Spindeck.vst3
+
+Astuces
+-------
+- Le premier lancement prend quelques minutes (téléchargement et compilation de JUCE).
+- Pour recompiler après une modification : relancez simplement build_windows.bat.
+- Un chemin de dossier très long peut faire échouer la décompression de JUCE sous Windows :
+  dans ce cas, déplacez le dossier (par exemple C:\Spindeck).
+- La notice est dans docs\Spindeck_Notice_FR_v1.0.0.pdf.
+- tools\render (Linux) teste le moteur et exporte les captures ; tools\manual.py fabrique la notice.

@@ -1,9 +1,31 @@
 #include "PluginEditor.h"
+#include "NineHandsTextField.h"
 #include "WigaWindowSize.h"
 #include "BinaryData.h"
 #include "NativeWindow.h"
 #include "ColourPicker.h"
 #include <cmath>
+
+// ---- niveaux des vu-metres (NINE HANDS | DSP) ---------------------------------------------------------------
+// Lit le niveau crete accumule par le thread audio depuis la derniere image. REAPER envoie l'audio par paquets :
+// une image sans paquet recu lisait 0 et faisait retomber le vu-metre, qui remontait a l'image suivante
+// (scintillement). -1 = aucun bloc audio depuis la derniere lecture : on redonne la derniere valeur recue
+// pendant ~5 images (~165 ms), puis 0 (transport arrete, piste muette).
+#include <unordered_map>
+#include <atomic>
+static float nhTakeLevel (std::atomic<float>& a)
+{
+    struct Hold { float last = 0.0f; int idle = 0; };
+    static auto* holds = new std::unordered_map<const void*, Hold>();      // thread de messages uniquement, jamais detruit
+    auto& h = (*holds)[(const void*) &a];
+    const float v = a.exchange (-1.0f);
+    if (v >= 0.0f) { h.last = v; h.idle = 0; return v; }
+    if (++h.idle < 5) return h.last;
+    h.last = 0.0f;
+    return 0.0f;
+}
+// --------------------------------------------------------------------------------------------------------------
+
 
 using namespace spin;
 
@@ -277,7 +299,7 @@ public:
         if (! e.mods.isPopupMenu()) { juce::Slider::mouseDown (e); return; }
         auto m = spinControlMenu (proc, param);
         juce::Component::SafePointer<ParamSlider> safe (this);
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe] (int r)
+        m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe] (int r)
         {
             if (safe != nullptr) spinHandleLearn (r, safe->proc);
         });
@@ -1684,8 +1706,8 @@ public:
           volB (p, pVolB, juce::Slider::LinearVertical, col::deckB),
           xf (p, pXf, juce::Slider::LinearHorizontal, col::text),
           master (p, pMaster, juce::Slider::RotaryHorizontalVerticalDrag, col::text),
-          vuA ([&p] { return p.view[0].level.exchange (0.0f); }),
-          vuB ([&p] { return p.view[1].level.exchange (0.0f); }),
+          vuA ([&p] { return nhTakeLevel (p.view[0].level); }),
+          vuB ([&p] { return nhTakeLevel (p.view[1].level); }),
           loadA ("LOAD A", col::deckA), loadB ("LOAD B", col::deckB), curve ("MIX", col::dim)
     {
         for (auto* c : std::initializer_list<juce::Component*> { &hiA, &lowA, &filtA, &hiB, &lowB, &filtB,
@@ -1825,7 +1847,7 @@ public:
         bool dirty = false;
         const int st = (proc.isPreviewing() ? 1 : 0) * 1000000 + (proc.previewPlaying.load() ? 1 : 0) * 500000
                      + (int) (proc.previewPosSec.load() * 10.0) + (proc.isScanning() ? 7 : 0) + (int) proc.visible.size() * 13 + (int) proc.library.size() * 17;
-        level = juce::jmax (proc.previewLevel.exchange (0.0f), level * 0.8f);
+        level = juce::jmax (nhTakeLevel (proc.previewLevel), level * 0.8f);
         const int lv = (int) (meterPos (level) * 30.0f);
         const auto dir = proc.getLibraryFolder().getFullPathName();
         if (st != drawnState || lv != drawnLevel || proc.previewFile() != drawnFile || dir != drawnDir || search.hasKeyboardFocus (true) != drawnFocus)
@@ -2124,7 +2146,7 @@ private:
     }
 
     SpinProcessor& proc;
-    juce::TextEditor search;
+    NineHandsTextField search;
     juce::Slider vol;
     std::vector<Hit> hits;
     juce::Rectangle<int> titleTop, countArea, searchPill, titleArea, barArea, timeArea, card;
@@ -2323,7 +2345,7 @@ public:
         if (on != drawnOn) { drawnOn = on; dirty = true; }
         for (int c = 0; c < 2; ++c)
         {
-            const float v = (c == 0 ? proc.masterLevelL : proc.masterLevelR).exchange (0.0f);
+            const float v = nhTakeLevel ((c == 0 ? proc.masterLevelL : proc.masterLevelR));
             level[c] = juce::jmax (v, level[c] * 0.82f);
             if (level[c] < 0.0005f) level[c] = 0.0f;
             if (level[c] >= peak[c]) { peak[c] = level[c]; peakHold[c] = 30; }
