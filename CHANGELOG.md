@@ -1,7 +1,7 @@
 # Spindeck - historique des modifications
 
 ## 1.1.2 (18 déc. 2026)
-- Demande : « applique toutes tes recommandations » (comparatif GitHub / NAS du 18 déc.) : fusion de GitHub 1.1.1 et du NAS 1.0.2.
+- Fusion de GitHub 1.1.1 et du NAS 1.0.2.
 - Repris de GitHub : menus du tronc commun, verrou et taille minimale de la fenêtre, Default size.
 - Repris du NAS : clic droit des champs de texte au design du plugin, menu des potards à taille fixe, vu-mètres sans scintillement, taille de fenêtre gardée pour la session seulement, compilation locale sans git.
 
