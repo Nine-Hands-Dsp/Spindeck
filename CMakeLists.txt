@@ -6,14 +6,26 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
 endif()
 
-project(Spindeck VERSION 1.1.1)
+project(Spindeck VERSION 1.1.2)
 
-include(FetchContent)
-FetchContent_Declare(JUCE
-  GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-  GIT_TAG 8.0.15
-  GIT_SHALLOW ON)
-FetchContent_MakeAvailable(JUCE)
+# JUCE 8.0.15 :
+#  1) dossier indique avec -DJUCE_DIR=...            (copie locale)
+#  2) dossier JUCE/ place a cote de ce fichier       (copie locale)
+#  3) sinon telechargement de l'archive zip (Internet, sans git)
+if(NOT DEFINED JUCE_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/JUCE/CMakeLists.txt")
+    set(JUCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/JUCE")
+endif()
+if(DEFINED JUCE_DIR AND EXISTS "${JUCE_DIR}/CMakeLists.txt")
+    message(STATUS "Spindeck : JUCE local -> ${JUCE_DIR}")
+    add_subdirectory("${JUCE_DIR}" JUCE)
+else()
+    include(FetchContent)
+    message(STATUS "Spindeck : telechargement de JUCE 8.0.15 (archive zip)")
+    FetchContent_Declare(JUCE
+        URL https://github.com/juce-framework/JUCE/archive/refs/tags/8.0.15.zip
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    FetchContent_MakeAvailable(JUCE)
+endif()
 
 juce_add_binary_data(SpinAssets SOURCES nine_hands_logo_blanc.png nine_hands_logo_noir.png)
 

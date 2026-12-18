@@ -1117,6 +1117,7 @@ void SpinProcessor::setStateInformation (const void* data, int size)
             if (auto* prm = apvts.getParameter (kParamIds[i]))
                 prm->setValueNotifyingHost (juce::jmin (1.0f, prm->getValue() / 0.8f));
     uiScaleIdx = xml->getIntAttribute ("uiScale", -1);
+    uiScaleIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
     uiFullScreen = xml->getBoolAttribute ("uiFullScreen", false);
     scratchMode = xml->getBoolAttribute ("scratchMode", false);
 

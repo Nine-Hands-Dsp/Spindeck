@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "WigaWindowSize.h"
+#include "NineHandsTextField.h"
 
 // ============================================================================
 // Reglages communs a toutes les fenetres de Spindeck (fichier settings.xml de WigaWindowSize) :
@@ -249,7 +250,7 @@ private:
     juce::String plugin;
     int drag = -1, hoverUser = -1;
     juce::Array<juce::uint32> user;
-    juce::TextEditor hex;
+    NineHandsTextField hex;
     bool hexEdited = false;
 
     juce::Rectangle<float> R (float x, float y, float w, float h) const { return { x * k, y * k, w * k, h * k }; }
