@@ -357,6 +357,8 @@ public:
     void setText (const juce::String& t) { if (t != text) { text = t; ask(); } }
     void setBig (bool b) { big = b; }
     void setCompact (bool c) { compact = c; ask(); }
+    // bouton sans cadre : juste le texte, un fond leger au survol / allume (pour ne pas encadrer chaque action)
+    void setFlat (bool f) { flat = f; ask(); }
 
     void tick()
     {
@@ -364,11 +366,26 @@ public:
         if (l != lit) { lit = l; ask(); }
     }
 
+    void mouseEnter (const juce::MouseEvent&) override { if (flat) { hover = true; ask(); } }
+    void mouseExit (const juce::MouseEvent&) override { if (flat) { hover = false; ask(); } }
+
     void paint (juce::Graphics& g) override
     {
         painted();
         auto b = getLocalBounds().toFloat().reduced (1.5f);
         const float rr = juce::jmin (col::radius, 10.0f);
+        if (flat)
+        {
+            if (lit || down || hover)
+            {
+                g.setColour (lit ? colour.withAlpha (down ? 0.30f : 0.18f) : (down ? colour.withAlpha (0.20f) : juce::Colours::white.withAlpha (0.06f)));
+                g.fillRoundedRectangle (b, 6.0f);
+            }
+            g.setColour (lit || hover || down ? colour.brighter (0.15f) : colour.withMultipliedAlpha (0.85f));
+            g.setFont (fnt (compact ? (big ? 15.0f : 11.5f) : (big ? 22.0f : 15.0f), true));
+            g.drawFittedText (text, getLocalBounds().reduced (4), juce::Justification::centred, 1);
+            return;
+        }
         if (lit)
         {
             const float gl = col::glow * col::glowScale;
@@ -405,7 +422,7 @@ public:
 private:
     juce::String text;
     juce::Colour colour;
-    bool lit = false, down = false, big = false, compact = false;
+    bool lit = false, down = false, big = false, compact = false, flat = false, hover = false;
 };
 
 //==============================================================================
@@ -646,7 +663,8 @@ private:
 
 #include "SpokesView.h"
 
-void spinOpenDialEditor (juce::Component* from, int deck);   // editeur du disque (defini apres SpinContent)
+void spinOpenDialEditor (juce::Component* from, int deck);
+void spinPickColour (juce::Component* from, const juce::String& title, juce::Colour start, std::function<void (juce::uint32)> set);   // nuancier NINE HANDS   // editeur du disque (defini apres SpinContent)
 
 //==============================================================================
 // platine : plateau metal, vinyle realiste (sillons, plages, reflet en noeud papillon fixe sous la lumiere),
@@ -1780,7 +1798,7 @@ private:
             auto& L = proc.labels[deck];
             auto ask = [this] (const juce::String& title, const juce::String& cur, std::function<void (SpinProcessor::LabelStyle&, const juce::String&)> set)
             {
-                spinAskName (title, cur, [this, set] (const juce::String& t) { set (proc.labels[deck], t); ++proc.labelVersion; });
+                spinAskName (title, cur, [this, set] (const juce::String& t) { set (proc.labels[deck], t); proc.syncLabelToVinyl (deck); ++proc.labelVersion; });
             };
             switch (r)
             {
@@ -1790,7 +1808,7 @@ private:
                 case 4: ask ("Label speed", L.rpm, [] (auto& x, auto& t) { x.rpm = t; }); break;
                 case 5: L.hideText = ! L.hideText; ++proc.labelVersion; break;
                 case 6: if (auto* e = findParentComponentOfClass<SpinEditor>()) e->openLabelColourPicker (deck); break;
-                case 7: L.colour = 0; ++proc.labelVersion; break;
+                case 7: L.colour = 0; proc.syncLabelToVinyl (deck); ++proc.labelVersion; break;
                 case 8:
                     labelChooser = std::make_unique<juce::FileChooser> ("Label image", juce::File::getSpecialLocation (juce::File::userPicturesDirectory), "*.png;*.jpg;*.jpeg;*.gif");
                     labelChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
@@ -1798,10 +1816,11 @@ private:
                         if (! fc.getResult().existsAsFile()) return;
                         juce::ImageCache::releaseUnusedImages();
                         proc.labels[deck].image = fc.getResult().getFullPathName();
+                        proc.syncLabelToVinyl (deck);
                         ++proc.labelVersion;
                     });
                     break;
-                case 9: L.image = {}; ++proc.labelVersion; break;
+                case 9: L.image = {}; proc.syncLabelToVinyl (deck); ++proc.labelVersion; break;
                 case 10: L = SpinProcessor::LabelStyle(); ++proc.labelVersion; break;
                 default: break;
             }
@@ -2133,8 +2152,10 @@ private:
         const auto sl = vinylbank::slots()[(size_t) idx];
         spin::SpokeProject pr;
         if (! spin::loadSpokesFile (pr, juce::File (sl.file))) return;
+        if (pr.name.isEmpty()) pr.name = sl.name;
         proc.spokes[deck] = pr;
         proc.vinylFile[deck] = sl.file;
+        proc.applyVinylLabel (deck);
         proc.buildSpokes (deck, proc.isSpokeTrack (deck));
         ask();
     }
@@ -2144,6 +2165,7 @@ private:
         spinAskName ("Save the deck " + juce::String (deck == 0 ? "A" : "B") + " vinyl in this slot", "Vinyl " + juce::String (idx + 1), [this, idx] (const juce::String& name)
         {
             auto f = vinylbank::folder().getChildFile (juce::File::createLegalFileName (name)).withFileExtension ("spokes");
+            proc.spokes[deck].name = name;
             if (! spin::saveSpokesFile (proc.spokes[deck], f)) return;
             vinylbank::slots()[(size_t) idx] = { name, f.getFullPathName() };
             proc.vinylFile[deck] = f.getFullPathName();
@@ -3612,6 +3634,7 @@ private:
 public:
     // double-clic sur une platine : editeur du disque SPOKES par-dessus toute la fenetre
     void openDialEditor (int d) { dialEd.setBounds (getLocalBounds()); dialEd.open (d); }
+    void dialSelect (int l, int k) { dialEd.selectSound (l, k); }
     bool spokesKey (const juce::KeyPress& k) { return spokesOpen && (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && spokes.deleteSelected(); }
 };
 
@@ -3999,7 +4022,7 @@ void SpinEditor::openLabelColourPicker (int deck)
     const float k = juce::jlimit (0.85f, 1.6f, (float) getWidth() / 1100.0f);
     auto picker = std::make_unique<WigaColourPicker> (juce::String ("Label colour  -  deck ") + (deck == 0 ? "A" : "B"), start, k, SpinProcessor::settingsName());
     juce::Component::SafePointer<SpinEditor> sp (this);
-    auto set = [sp, deck] (juce::uint32 c) { if (sp == nullptr) return; sp->proc.labels[deck].colour = c; ++sp->proc.labelVersion; };
+    auto set = [sp, deck] (juce::uint32 c) { if (sp == nullptr) return; sp->proc.labels[deck].colour = c; sp->proc.syncLabelToVinyl (deck); ++sp->proc.labelVersion; };
     picker->onChange = [set] (juce::Colour c) { set (c.getARGB() | 0xff000000u); };
     picker->onCommit = [set] (juce::Colour c) { set (c.getARGB() | 0xff000000u); };
     picker->onDefault = [set] { set (0); };
@@ -4167,6 +4190,11 @@ void spinOpenDialEditor (juce::Component* from, int deck)
     if (auto* c = from->findParentComponentOfClass<SpinContent>()) c->openDialEditor (deck);
 }
 
+void spinDialSelect (juce::Component* from, int l, int k)      // outil de rendu : choisir un son dans l'editeur du disque
+{
+    if (auto* c = from->findParentComponentOfClass<SpinContent>()) c->dialSelect (l, k);
+}
+
 
 // apercu d'un menu clic droit (outil de verification) : en-tete + lignes ("-" = separateur, "*" en tete = coche, "!" = inactif)
 juce::Image spinRenderMenuPreview (const juce::String& title, const juce::String& sub, const juce::StringArray& items, int highlight)
@@ -4195,4 +4223,25 @@ juce::Image spinRenderMenuPreview (const juce::String& title, const juce::String
         y += rowH; ++idx;
     }
     return img;
+}
+
+// nuancier NINE HANDS (couleur d'un son, du centre d'un vinyle...) ouvert au-dessus de toute la fenetre
+void spinPickColour (juce::Component* from, const juce::String& title, juce::Colour start, std::function<void (juce::uint32)> set)
+{
+    if (from == nullptr) return;
+    if (auto* e = from->findParentComponentOfClass<SpinEditor>()) e->openColourPicker (title, start, std::move (set));
+}
+
+void SpinEditor::openColourPicker (const juce::String& title, juce::Colour start, std::function<void (juce::uint32)> set)
+{
+    const float k = juce::jlimit (0.85f, 1.6f, (float) getWidth() / 1100.0f);
+    auto picker = std::make_unique<WigaColourPicker> (title, start, k, SpinProcessor::settingsName());
+    auto fn = std::make_shared<std::function<void (juce::uint32)>> (std::move (set));
+    picker->onChange = [fn] (juce::Colour c) { (*fn) (c.getARGB() | 0xff000000u); };
+    picker->onCommit = [fn] (juce::Colour c) { (*fn) (c.getARGB() | 0xff000000u); };
+    picker->onDefault = [fn] { (*fn) (0); };
+    const auto nearR = juce::Rectangle<int> (getWidth() - 260, 0, 240, (int) std::lround (52.0 * getWidth() / 1600.0));
+    auto layer = std::make_unique<WigaPickerLayer> (std::move (picker), nearR, getLocalBounds());
+    pickerLayer = layer.get();
+    addAndMakeVisible (layer.release());
 }

@@ -58,6 +58,7 @@ namespace spokesview
     inline juce::Colour soundColour (int i)
     {
         static const juce::uint32 c[8] = { 0xffe69f00, 0xff56b4e9, 0xff009e73, 0xfff0e442, 0xff0072b2, 0xffd55e00, 0xffcc79a7, 0xffd9d9d9 };
+        if (i >= 0x1000000) return juce::Colour (0xff000000u | ((juce::uint32) i & 0xffffffu));       // couleur choisie
         return juce::Colour (c[(size_t) ((i % 8) + 8) % 8]);
     }
 
@@ -136,7 +137,7 @@ namespace spokesview
                 m.names[k] = spin::slotLabel (s);
                 const auto id = s.path + "|" + juce::String (s.startSec, 4);
                 uniq.addIfNotAlreadyThere (id);
-                m.colours[k] = uniq.indexOf (id);
+                m.colours[k] = spin::displayColour (s.colour, uniq.indexOf (id));
                 const auto* e0 = env ? env (s) : nullptr;
                 std::vector<float> shaped;
                 const std::vector<float>* e = e0;

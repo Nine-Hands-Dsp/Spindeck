@@ -28,6 +28,7 @@ namespace spin
         double startSec = 0.0, endSec = 0.0;          // morceau choisi dans le fichier (chop) ; 0 / 0 = tout le fichier
         juce::String label;                           // nom affiche (vide = nom du fichier)
         int stems = 0;                                // separation grossiere : 1 = voix coupee, 2 = instruments coupes, 4 = basses coupees
+        juce::uint32 colour = 0;                      // couleur choisie pour reperer le son sur le vinyle (0 = automatique)
         bool isChop() const { return endSec > startSec; }
     };
 
@@ -37,7 +38,10 @@ namespace spin
         juce::String path, label;
         double startSec = 0.0, endSec = 0.0;
         int stems = 0;
+        juce::uint32 colour = 0;                      // 0 = automatique
     };
+    // couleur d'un son pour l'affichage : indice de la palette automatique, ou couleur choisie (bit 24 + RVB)
+    inline int displayColour (juce::uint32 chosen, int autoIndex) { return chosen != 0 ? (int) (0x1000000u | (chosen & 0xffffffu)) : autoIndex; }
     constexpr int kPadBanks = 4;                      // banques A, B, C, D (gardees avec le projet)
 
     struct SpokeProject
@@ -48,6 +52,9 @@ namespace spin
         int offsetDeg = 30;                           // decalage de depart (aligne la carte sur la platine)
         int master = 0;                               // 0 = off, 1 = Dynamic -18, 2 = Standard -14, 3 = Loud -10 LUFS
         bool trimSilence = true;                      // chaque son demarre pile sur son rayon
+        juce::String name;                            // nom du vinyle (ecrit au centre)
+        juce::uint32 labelColour = 0;                 // couleur du centre (0 = couleur de la platine)
+        juce::String labelImage;                      // image du centre (vide = aucune)
         std::vector<SpokeSlot> slots;
         std::vector<SpokePad> pads[kPadBanks];
         void placePad (int lane, int spoke, const SpokePad& p);

@@ -36,6 +36,7 @@ static void writeTestTrack (const juce::File& f, double bpm, double seconds, dou
 extern int gLayout;
 juce::Image spinRenderSpokeMap (const spin::Track& t, const juce::String& title);
 void spinOpenDialEditor (juce::Component* from, int deck);
+void spinDialSelect (juce::Component* from, int l, int k);
 juce::Image spinRenderMenuPreview (const juce::String& title, const juce::String& sub, const juce::StringArray& items, int highlight);
 int main (int argc, char** argv)
 {
@@ -47,6 +48,21 @@ int main (int argc, char** argv)
     writeTestTrack (music.getChildFile ("Nine Hands - Groove 124.wav"), 124.0, 90.0, 0.37, 220.0f);
     writeTestTrack (music.getChildFile ("Test Artist - Beat 128.wav"), 128.0, 90.0, 0.12, 330.0f);
     writeTestTrack (music.getChildFile ("Crate Digger - Slow Jam 92.wav"), 92.0, 40.0, 0.0, 165.0f);
+    {   // dossiers de samples de la bibliotheque SPOKES (editeur du disque)
+        const auto sm = out.getChildFile ("samples");
+        sm.getChildFile ("Scratch").createDirectory(); sm.getChildFile ("Drums").createDirectory();
+        writeTestTrack (sm.getChildFile ("Scratch").getChildFile ("Ahh fresh.wav"), 100.0, 3.0, 0.0, 440.0f);
+        writeTestTrack (sm.getChildFile ("Scratch").getChildFile ("Baby scratch tone.wav"), 100.0, 2.0, 0.0, 550.0f);
+        writeTestTrack (sm.getChildFile ("Scratch").getChildFile ("Fresh fly.wav"), 100.0, 2.0, 0.0, 660.0f);
+        writeTestTrack (sm.getChildFile ("Drums").getChildFile ("Kick 01.wav"), 100.0, 1.0, 0.0, 60.0f);
+        writeTestTrack (sm.getChildFile ("Drums").getChildFile ("Snare 01.wav"), 100.0, 1.0, 0.0, 200.0f);
+        auto pf = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("NINE HANDS").getChildFile ("Spindeck").getChildFile ("spokes_prefs.xml");
+        pf.getParentDirectory().createDirectory();
+        juce::XmlElement x ("SPOKESPREFS");
+        x.createNewChildElement ("FOLDER")->setAttribute ("path", sm.getChildFile ("Scratch").getFullPathName());
+        x.createNewChildElement ("FOLDER")->setAttribute ("path", sm.getChildFile ("Drums").getFullPathName());
+        x.writeTo (pf);
+    }
 
     // MIDI Learn par defaut : sauvegarde, rappel dans une nouvelle instance, priorite au projet
     {
@@ -479,9 +495,30 @@ int main (int argc, char** argv)
         {   // editeur du disque (double-clic sur la platine A)
             juce::Component* leaf = ed.get();
             while (leaf->getNumChildComponents() > 0) leaf = leaf->getChildComponent (0);
+            // vinyle nomme, centre colore, sons colores ; un son de la bibliotheque se lit dans CHOP
+            proc->spokes[0].name = "Baby scratch kit";
+            proc->spokes[0].labelColour = 0xffd55e00;
+            if (! proc->spokes[0].slots.empty()) proc->spokes[0].slots[0].colour = 0xfff0e442;
+            if (proc->spokes[0].slots.size() > 1) proc->spokes[0].slots[1].colour = 0xffcc79a7;
+            if (! proc->spokes[0].pads[0].empty()) proc->spokes[0].pads[0][0].colour = 0xfff0e442;
+            proc->applyVinylLabel (0);
+            spin::saveSpokesFile (proc->spokes[0], juce::File (proc->vinylFile[0].isNotEmpty() ? proc->vinylFile[0] : juce::String ("/tmp/x.spokes")));
+            proc->buildSpokes (0, true);
             spinOpenDialEditor (leaf, 0);
-            for (int i = 0; i < 6; ++i) { run (2); mm->runDispatchLoopUntil (40); }
+            proc->previewRegion (proc->chopSource, 30.0, 90.0);
+            for (int i = 0; i < 30; ++i) { run (4); mm->runDispatchLoopUntil (40); }
             snap ("dial_editor.png", ed->getLocalBounds(), 1.0f);
+            snap ("inspector_empty.png", { 1316, 532, 270, 358 }, 2.0f);
+            {
+                const auto& sl = proc->spokes[0].slots[1];
+                spinDialSelect (leaf, sl.lane, sl.spoke);
+                if (sl.isChop()) proc->previewRegion (juce::File (sl.path), sl.startSec, sl.endSec); else proc->startPreview (juce::File (sl.path));
+                for (int i = 0; i < 4; ++i) { run (1); mm->runDispatchLoopUntil (40); }
+                snap ("inspector_sound.png", { 1316, 532, 270, 358 }, 2.0f);
+                snap ("dial_editor_sel.png", ed->getLocalBounds(), 1.0f);
+            }
+            std::cout << "preview file " << proc->previewFile().getFileName() << " chop " << proc->chopSource.getFileName() << " active " << (int) proc->isPreviewing() << std::endl;
+            std::cout << "preview pos " << proc->previewPosSec.load() << " playing " << proc->previewPlaying.load() << std::endl;
             spinOpenDialEditor (leaf, 1);
             for (int i = 0; i < 6; ++i) { run (2); mm->runDispatchLoopUntil (40); }
             snap ("dial_editor_rel.png", ed->getLocalBounds(), 1.0f);

@@ -105,6 +105,23 @@ public:
     };
     LabelStyle labels[2];
     std::atomic<int> labelVersion { 0 };
+    // etiquette du centre <-> vinyle SPOKES : le vinyle garde son nom, sa couleur de centre et son image
+    void applyVinylLabel (int d)
+    {
+        d = juce::jlimit (0, 1, d);
+        const auto& p = spokes[d];
+        if (p.name.isEmpty() && p.labelColour == 0 && p.labelImage.isEmpty()) return;     // ancien vinyle : l'etiquette ne change pas
+        if (p.name.isNotEmpty()) labels[d].title = p.name;
+        labels[d].colour = p.labelColour;
+        labels[d].image = p.labelImage;
+        ++labelVersion;
+    }
+    void syncLabelToVinyl (int d)
+    {
+        d = juce::jlimit (0, 1, d);
+        if (! isSpokeTrack (d)) return;
+        spokes[d].name = labels[d].title; spokes[d].labelColour = labels[d].colour; spokes[d].labelImage = labels[d].image;
+    }
     juce::String vinylFile[2];                                 // vinyle .spokes charge depuis une banque (case allumee)                       // change a chaque modification (les platines redessinent)
     juce::File chopSource;                                     // fichier complet ouvert dans le decoupeur (garde avec le projet)
     std::atomic<int> previewStems { 0 };                       // pre-ecoute du decoupeur : 1 voix, 2 instruments, 4 basses coupes
