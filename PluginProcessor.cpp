@@ -1244,6 +1244,15 @@ void SpinProcessor::getStateInformation (juce::MemoryBlock& dest)
         xml->addChildElement (v.createXml().release());
     }
     xml->setAttribute ("chopSource", chopSource.getFullPathName());
+    for (int di = 0; di < 2; ++di)
+    {
+        const juce::String s (di == 0 ? "A" : "B");
+        const auto& L = labels[di];
+        xml->setAttribute ("labTitle" + s, L.title); xml->setAttribute ("labSub" + s, L.sub);
+        xml->setAttribute ("labSide" + s, L.side);   xml->setAttribute ("labRpm" + s, L.rpm);
+        xml->setAttribute ("labColour" + s, juce::String::toHexString ((int) L.colour));
+        xml->setAttribute ("labImage" + s, L.image); xml->setAttribute ("labHide" + s, L.hideText);
+    }
     xml->setAttribute ("uiScale", uiScaleIdx);
     xml->setAttribute ("uiFullScreen", uiFullScreen);
     xml->setAttribute ("scratchMode", scratchMode.load());
@@ -1272,6 +1281,17 @@ void SpinProcessor::setStateInformation (const void* data, int size)
         for (int i : { (int) pVolA, (int) pVolB, (int) pMaster })
             if (auto* prm = apvts.getParameter (kParamIds[i]))
                 prm->setValueNotifyingHost (juce::jmin (1.0f, prm->getValue() / 0.8f));
+    for (int di = 0; di < 2; ++di)
+    {
+        const juce::String s (di == 0 ? "A" : "B");
+        if (! xml->hasAttribute ("labTitle" + s)) continue;
+        auto& L = labels[di];
+        L.title = xml->getStringAttribute ("labTitle" + s); L.sub = xml->getStringAttribute ("labSub" + s);
+        L.side = xml->getStringAttribute ("labSide" + s);   L.rpm = xml->getStringAttribute ("labRpm" + s);
+        L.colour = (juce::uint32) xml->getStringAttribute ("labColour" + s).getHexValue32();
+        L.image = xml->getStringAttribute ("labImage" + s); L.hideText = xml->getBoolAttribute ("labHide" + s);
+    }
+    ++labelVersion;
     if (const auto cs = xml->getStringAttribute ("chopSource"); cs.isNotEmpty() && juce::File::isAbsolutePath (cs)) chopSource = juce::File (cs);
     uiScaleIdx = xml->getIntAttribute ("uiScale", -1);
     uiScaleIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)

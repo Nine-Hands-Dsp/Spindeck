@@ -111,7 +111,7 @@ SpokeProject SpokeProject::fromTree (const juce::ValueTree& v)
     if (! v.isValid()) return p;
     p.mode = juce::jlimit (0, 1, (int) v.getProperty ("mode", 0));
     p.spokes = juce::jlimit (2, kMaxSpokes, (int) v.getProperty ("spokes", 12));
-    p.lanes = juce::jlimit (1, p.mode == 0 ? kMaxRings : kMaxTurns, (int) v.getProperty ("lanes", 3));
+    p.lanes = juce::jlimit (1, p.mode == 0 ? kMaxRings : kMaxTurns, (int) v.getProperty ("lanes", 6));
     p.offsetDeg = juce::jlimit (0, 359, (int) v.getProperty ("offset", 30));
     p.master = juce::jlimit (0, 3, (int) v.getProperty ("master", 0));
     p.trimSilence = (bool) v.getProperty ("trim", true);

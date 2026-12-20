@@ -4,6 +4,7 @@
 #include "BinaryData.h"
 #include "NativeWindow.h"
 #include "ColourPicker.h"
+#include "NineHandsMenu.h"
 #if JucePlugin_Build_Standalone
  #include <juce_audio_devices/juce_audio_devices.h>
  #include <juce_audio_utils/juce_audio_utils.h>
@@ -18,6 +19,26 @@
 // pendant ~5 images (~165 ms), puis 0 (transport arrete, piste muette).
 #include <unordered_map>
 #include <atomic>
+
+// menus clic droit : design NINE HANDS | DSP (Octopus), police Poppins embarquee ; LookAndFeel par defaut tant qu'un editeur est ouvert
+static NineHandsMenu::MenuLnf& spinMenuLnf()
+{
+    static NineHandsMenu::MenuLnf lnf;
+    static bool init = false;
+    if (! init)
+    {
+        init = true;
+        lnf.f = { juce::Typeface::createSystemTypefaceFor (BinaryData::PoppinsRegular_ttf, (size_t) BinaryData::PoppinsRegular_ttfSize),
+                  juce::Typeface::createSystemTypefaceFor (BinaryData::PoppinsMedium_ttf, (size_t) BinaryData::PoppinsMedium_ttfSize),
+                  juce::Typeface::createSystemTypefaceFor (BinaryData::PoppinsBold_ttf, (size_t) BinaryData::PoppinsBold_ttfSize) };
+    }
+    return lnf;
+}
+static int spinEditorsOpen = 0;
+static void spinMenuHeader (juce::PopupMenu& m, int ico, juce::Colour c, const juce::String& title, const juce::String& sub = {})
+{
+    NineHandsMenu::addHeader (m, spinMenuLnf().f, ico, c, title, sub);
+}
 static float nhTakeLevel (std::atomic<float>& a)
 {
     struct Hold { float last = 0.0f; int idle = 0; };
@@ -700,6 +721,7 @@ public:
         const float a = std::fmod (audioA + spinOffset, juce::MathConstants<float>::twoPi);
 
         if (vinyl.getWidth() != getWidth() * kOver || vinyl.getHeight() != getHeight() * kOver) { buildImages(); ask(); }
+        else if (shownLabelVersion != proc.labelVersion.load() && labelR > 0) { buildLabel (labelR); ask(); }   // etiquette modifiee
 
         const int ln = t != nullptr && t->spokeMode > 0 ? proc.view[deck].lane.load() : -1;
         const bool laneChanged = ln != lastLane;
@@ -852,9 +874,14 @@ public:
     void mouseMove (const juce::MouseEvent& e) override
     {
         int l, k;
-        const auto c = onArm (e.position) ? juce::MouseCursor::DraggingHandCursor
-                     : (handleAt (e.position, l, k) ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
-        setMouseCursor (c);
+        if (onArm (e.position)) { setMouseCursor (juce::MouseCursor::DraggingHandCursor); return; }
+        if (handleAt (e.position, l, k))   // double fleche perpendiculaire a la ligne de fin du son (qui tourne avec le disque)
+        {
+            const float step = juce::MathConstants<float>::twoPi / spokeMap.spokes, off = juce::degreesToRadians ((float) spokeMap.offsetDeg);
+            setMouseCursor (spokesview::resizeCursor (spokeRot() - (off + (k + spokeMap.spans[(size_t) (l * spokeMap.spokes + k)]) * step)));
+            return;
+        }
+        setMouseCursor (juce::MouseCursor::NormalCursor);
     }
 
     void mouseDown (const juce::MouseEvent& e) override
@@ -862,6 +889,7 @@ public:
         int l, k;
         if (e.mods.isPopupMenu())
         {
+            if (e.position.getDistanceFrom (centre()) < discR() * 0.40f) { labelMenu(); return; }   // rond central : etiquette
             if (soundAt (e.position, l, k)) soundMenu (l, k);
             return;
         }
@@ -909,6 +937,10 @@ public:
             const float maxSpan = (float) spokeMap.spokes * (spokeMap.mode == 0 ? 1.0f : 2.0f);
             dragSpan = juce::jlimit (0.1f, maxSpan, dragSpan + d / (juce::MathConstants<float>::twoPi / spokeMap.spokes));
             dragStretch = e.mods.isShiftDown();
+            {
+                const float step = juce::MathConstants<float>::twoPi / spokeMap.spokes, off = juce::degreesToRadians ((float) spokeMap.offsetDeg);
+                setMouseCursor (spokesview::resizeCursor (spokeRot() - (off + (dragSpoke + dragSpan) * step)));
+            }
             if (auto* ed = findParentComponentOfClass<SpinEditor>()) ed->askRepaint (*this, discArea()); else repaint();
             return;
         }
@@ -1124,12 +1156,13 @@ private:
         const auto* s = p.find (lane, spoke);
         if (s == nullptr) return;
         juce::PopupMenu m;
-        m.addSectionHeader (spin::slotLabel (*s) + "  |  " + (p.mode == 0 ? "ring " : "turn ") + juce::String (lane + 1) + ", spoke " + juce::String (spoke + 1));
+        spinMenuHeader (m, NineHandsMenu::icoPreset, col::deck (deck), spin::slotLabel (*s), (p.mode == 0 ? "Ring " : "Turn ") + juce::String (lane + 1) + "  |  spoke " + juce::String (spoke + 1));
         m.addItem (1, "Original length", s->lengthSpokes > 0);
         m.addItem (2, "Stretch (pitch follows, like a faster / slower record)", s->lengthSpokes > 0, s->stretch);
         m.addItem (3, "Fit to 1 spoke");
         m.addItem (4, "Fit to 2 spokes");
         m.addSeparator();
+        m.addItem (6, "Rename...");
         m.addItem (5, "Remove sound");
         m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, lane, spoke] (int r)
         {
@@ -1140,6 +1173,15 @@ private:
             else if (r == 2) pp.setLength (lane, spoke, ss->lengthSpokes, ! ss->stretch);
             else if (r == 3 || r == 4) pp.setLength (lane, spoke, (float) (r - 2), true);
             else if (r == 5) pp.clear (lane, spoke);
+            else if (r == 6)
+            {
+                spinAskName ("Rename sound", spin::slotLabel (*ss), [this, lane, spoke] (const juce::String& t)
+                {
+                    for (auto& x : proc.spokes[deck].slots) if (x.lane == lane && x.spoke == spoke) x.label = t;
+                    proc.buildSpokes (deck, true);
+                });
+                return;
+            }
             proc.buildSpokes (deck, true);
         });
     }
@@ -1645,47 +1687,133 @@ private:
                 }
         }
 
-        // etiquette : papier teinte a la couleur de la platine, imprimee, avec grain
+        buildLabel (R / kOver);
+    }
+
+    // etiquette du vinyle : papier (couleur de la platine ou choisie) ou image importee, textes personnalisables
+    void buildLabel (float Rdisc)
+    {
+        labelR = Rdisc;
+        shownLabelVersion = proc.labelVersion.load();
+        const float R = Rdisc * kOver;
+        const auto& st = proc.labels[deck];
         const int LW = (int) std::ceil (R * 0.80f) | 1;
         label = juce::Image (juce::Image::ARGB, LW, LW, true, juce::SoftwareImageType());
+        juce::Graphics lg (label);
+        const float lr = LW * 0.5f;
+        const auto paper = st.colour != 0 ? juce::Colour (st.colour) : col::deck (deck);
+        juce::ColourGradient pg (paper.brighter (0.12f), 0, 0, paper.darker (0.18f), (float) LW, (float) LW, false);
+        lg.setGradientFill (pg);
+        lg.fillEllipse (0, 0, (float) LW, (float) LW);
+        // image importee : remplit le rond (recadree au centre), sous les textes
+        const juce::File imgFile (st.image);
+        if (st.image.isNotEmpty() && imgFile.existsAsFile())
         {
-            juce::Graphics lg (label);
-            const float lr = LW * 0.5f;
-            const auto paper = col::deck (deck);
-            juce::ColourGradient pg (paper.brighter (0.12f), 0, 0, paper.darker (0.18f), (float) LW, (float) LW, false);
-            lg.setGradientFill (pg);
-            lg.fillEllipse (0, 0, (float) LW, (float) LW);
-            lg.setColour (juce::Colours::black.withAlpha (0.25f));
-            lg.drawEllipse (0.5f, 0.5f, LW - 1.0f, LW - 1.0f, 1.0f);
-            const auto ink = juce::Colour (0xff0d1014);
+            auto img = juce::ImageCache::getFromFile (imgFile);
+            if (img.isValid())
+            {
+                juce::Graphics::ScopedSaveState ss (lg);
+                juce::Path clip; clip.addEllipse (0, 0, (float) LW, (float) LW);
+                lg.reduceClipRegion (clip);
+                const float sc = juce::jmax ((float) LW / img.getWidth(), (float) LW / img.getHeight());
+                lg.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+                lg.drawImageTransformed (img, juce::AffineTransform::scale (sc).translated ((LW - img.getWidth() * sc) * 0.5f, (LW - img.getHeight() * sc) * 0.5f));
+            }
+        }
+        lg.setColour (juce::Colours::black.withAlpha (0.25f));
+        lg.drawEllipse (0.5f, 0.5f, LW - 1.0f, LW - 1.0f, 1.0f);
+        // encre : sombre sur papier clair, claire sur papier sombre
+        const auto ink = paper.getPerceivedBrightness() > 0.45f || st.image.isNotEmpty() ? juce::Colour (0xff0d1014) : juce::Colour (0xfff2f2f2);
+        if (! st.hideText)
+        {
             lg.setColour (ink.withAlpha (0.35f));
             lg.drawEllipse (lr * 0.08f, lr * 0.08f, LW - lr * 0.16f, LW - lr * 0.16f, juce::jmax (1.0f, lr * 0.012f));
             lg.setColour (ink);
-            lg.setFont (fnt (lr * 0.27f, true));
-            lg.drawText ("SPINDECK", juce::Rectangle<float> (0, lr * 0.38f, (float) LW, lr * 0.32f), juce::Justification::centred);
-            lg.setFont (fnt (lr * 0.12f, true));
-            lg.drawText ("NINE HANDS | DSP", juce::Rectangle<float> (0, lr * 0.70f, (float) LW, lr * 0.16f), juce::Justification::centred);
-            lg.setFont (fnt (lr * 0.15f, true));
-            lg.drawText (deck == 0 ? "SIDE A" : "SIDE B", juce::Rectangle<float> (0, lr * 1.22f, (float) LW, lr * 0.20f), juce::Justification::centred);
-            lg.setFont (fnt (lr * 0.10f, true));
-            lg.drawText ("33 1/3 RPM", juce::Rectangle<float> (0, lr * 1.44f, (float) LW, lr * 0.15f), juce::Justification::centred);
-            lg.fillRect (lr * 0.52f, lr * 1.515f, lr * 0.16f, juce::jmax (1.0f, lr * 0.012f));
-            lg.fillRect (lr * 1.32f, lr * 1.515f, lr * 0.16f, juce::jmax (1.0f, lr * 0.012f));
-            // grain du papier
-            juce::Random rnd (1234 + deck);
-            for (int i = 0; i < LW * LW / 6; ++i)
+            auto line = [&] (const juce::String& t, float y, float h, float size)
             {
-                const float x = rnd.nextFloat() * LW, y = rnd.nextFloat() * LW;
-                if ((x - lr) * (x - lr) + (y - lr) * (y - lr) > lr * lr) continue;
-                lg.setColour ((rnd.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha (0.05f));
-                lg.fillRect (x, y, 1.0f, 1.0f);
+                if (t.isEmpty()) return;
+                lg.setFont (fnt (lr * size, true));
+                lg.drawFittedText (t, juce::Rectangle<float> (lr * 0.22f, lr * y, LW - lr * 0.44f, lr * h).toNearestInt(), juce::Justification::centred, 1, 0.6f);
+            };
+            line (st.title, 0.38f, 0.32f, 0.27f);
+            line (st.sub, 0.70f, 0.16f, 0.12f);
+            line (st.side.isNotEmpty() ? st.side : juce::String (deck == 0 ? "SIDE A" : "SIDE B"), 1.22f, 0.20f, 0.15f);
+            line (st.rpm, 1.44f, 0.15f, 0.10f);
+            if (st.rpm.isNotEmpty())
+            {
+                lg.fillRect (lr * 0.52f, lr * 1.515f, lr * 0.16f, juce::jmax (1.0f, lr * 0.012f));
+                lg.fillRect (lr * 1.32f, lr * 1.515f, lr * 0.16f, juce::jmax (1.0f, lr * 0.012f));
             }
         }
+        // grain du papier
+        juce::Random rnd (1234 + deck);
+        for (int i = 0; i < LW * LW / 6; ++i)
+        {
+            const float x = rnd.nextFloat() * LW, y = rnd.nextFloat() * LW;
+            if ((x - lr) * (x - lr) + (y - lr) * (y - lr) > lr * lr) continue;
+            lg.setColour ((rnd.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha (0.05f));
+            lg.fillRect (x, y, 1.0f, 1.0f);
+        }
+    }
+
+    // clic droit sur le rond central : personnaliser l'etiquette
+    void labelMenu()
+    {
+        auto& st = proc.labels[deck];
+        juce::PopupMenu m;
+        spinMenuHeader (m, NineHandsMenu::icoSettings, col::deck (deck), "Label", juce::String ("Deck ") + (deck == 0 ? "A" : "B"));
+        m.addItem (1, "Title...  (" + st.title + ")");
+        m.addItem (2, "Subtitle...  (" + st.sub + ")");
+        m.addItem (3, "Side...  (" + (st.side.isNotEmpty() ? st.side : juce::String (deck == 0 ? "SIDE A" : "SIDE B")) + ")");
+        m.addItem (4, "Speed...  (" + st.rpm + ")");
+        m.addItem (5, "Hide text", true, st.hideText);
+        m.addSeparator();
+        m.addItem (6, "Label colour...");
+        m.addItem (7, "Deck colour (default)", st.colour != 0);
+        m.addSeparator();
+        m.addItem (8, "Import image...");
+        m.addItem (9, "Remove image", st.image.isNotEmpty());
+        m.addSeparator();
+        m.addItem (10, "Reset label");
+        m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this] (int r)
+        {
+            auto& L = proc.labels[deck];
+            auto ask = [this] (const juce::String& title, const juce::String& cur, std::function<void (SpinProcessor::LabelStyle&, const juce::String&)> set)
+            {
+                spinAskName (title, cur, [this, set] (const juce::String& t) { set (proc.labels[deck], t); ++proc.labelVersion; });
+            };
+            switch (r)
+            {
+                case 1: ask ("Label title", L.title, [] (auto& x, auto& t) { x.title = t; }); break;
+                case 2: ask ("Label subtitle", L.sub, [] (auto& x, auto& t) { x.sub = t; }); break;
+                case 3: ask ("Label side", L.side.isNotEmpty() ? L.side : juce::String (deck == 0 ? "SIDE A" : "SIDE B"), [] (auto& x, auto& t) { x.side = t; }); break;
+                case 4: ask ("Label speed", L.rpm, [] (auto& x, auto& t) { x.rpm = t; }); break;
+                case 5: L.hideText = ! L.hideText; ++proc.labelVersion; break;
+                case 6: if (auto* e = findParentComponentOfClass<SpinEditor>()) e->openLabelColourPicker (deck); break;
+                case 7: L.colour = 0; ++proc.labelVersion; break;
+                case 8:
+                    labelChooser = std::make_unique<juce::FileChooser> ("Label image", juce::File::getSpecialLocation (juce::File::userPicturesDirectory), "*.png;*.jpg;*.jpeg;*.gif");
+                    labelChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+                    {
+                        if (! fc.getResult().existsAsFile()) return;
+                        juce::ImageCache::releaseUnusedImages();
+                        proc.labels[deck].image = fc.getResult().getFullPathName();
+                        ++proc.labelVersion;
+                    });
+                    break;
+                case 9: L.image = {}; ++proc.labelVersion; break;
+                case 10: L = SpinProcessor::LabelStyle(); ++proc.labelVersion; break;
+                default: break;
+            }
+        });
     }
 
     SpinProcessor& proc;
     const int deck;
     juce::Image vinyl, label;
+    float labelR = 0;
+    int shownLabelVersion = -1;
+    std::unique_ptr<juce::FileChooser> labelChooser;
     juce::Image armC, shadowC, baseC, leverC, leverUpC;
     float cachedK = -1.0f, cacheSc = 1.0f, baseSc = 1.0f, leverSc = 1.0f;
     float angle = 0, lastAngle = 0, armRho = -2.0f, armAngle = -1000.0f;
@@ -1877,6 +2005,200 @@ int gLayout = 2;
 static int layoutMixerW()  { const int w[5] = { 396, 300, 272, 250, 236 }; return w[juce::jlimit (0, 4, gLayout)]; }
 static int layoutLaneH()   { const int h[5] = { 84, 76, 64, 70, 56 };     return h[juce::jlimit (0, 4, gLayout)]; }
 
+//==============================================================================
+// banques de vinyles SPOKES : 8 banques de 4 cases (communes aux deux platines, gardees sur l'ordinateur).
+// Clic sur une case = ce vinyle part sur la platine ; case vide = y enregistrer le vinyle de la platine ;
+// clic droit = enregistrer ici / choisir un fichier .spokes / renommer / vider ; fleches = banque precedente / suivante.
+namespace vinylbank
+{
+    constexpr int kBanks = 8, kSlots = 4;
+    struct Slot { juce::String name, file; };
+    inline juce::File folder()
+    {
+        auto d = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("NINE HANDS").getChildFile ("Spindeck").getChildFile ("Vinyls");
+        d.createDirectory();
+        return d;
+    }
+    inline std::vector<Slot>& slots()
+    {
+        static std::vector<Slot> v;
+        static bool loaded = false;
+        if (! loaded)
+        {
+            loaded = true;
+            v.assign ((size_t) (kBanks * kSlots), {});
+            if (auto x = juce::XmlDocument::parse (folder().getChildFile ("banks.xml")))
+                for (auto* e : x->getChildIterator())
+                {
+                    const int i = e->getIntAttribute ("i", -1);
+                    if (i >= 0 && i < kBanks * kSlots) v[(size_t) i] = { e->getStringAttribute ("name"), e->getStringAttribute ("file") };
+                }
+        }
+        return v;
+    }
+    inline int& version() { static int n = 0; return n; }
+    inline void save()
+    {
+        juce::XmlElement x ("VINYLBANKS");
+        auto& v = slots();
+        for (int i = 0; i < (int) v.size(); ++i)
+            if (v[(size_t) i].file.isNotEmpty())
+            {
+                auto* e = x.createNewChildElement ("SLOT");
+                e->setAttribute ("i", i); e->setAttribute ("name", v[(size_t) i].name); e->setAttribute ("file", v[(size_t) i].file);
+            }
+        x.writeTo (folder().getChildFile ("banks.xml"));
+        ++version();
+    }
+}
+
+class VinylBank : public Live
+{
+public:
+    VinylBank (SpinProcessor& p, int d) : proc (p), deck (d) {}
+
+    void tick()
+    {
+        const auto t = proc.track (deck);
+        const int sig = vinylbank::version() * 97 + bank * 7 + (t != nullptr ? t->id % 1000 : 0) * 1009 + (hoverCell + 1);
+        if (sig != shown) { shown = sig; ask(); }
+    }
+    void paint (juce::Graphics& g) override
+    {
+        painted();
+        auto b = getLocalBounds();
+        auto head = b.removeFromTop (14);
+        g.setFont (fnt (10.5f, true)); g.setColour (col::dim);
+        g.drawText ("VINYLS", head, juce::Justification::centredLeft);
+        nextR = head.removeFromRight (16); bankR = head.removeFromRight (52); prevR = head.removeFromRight (16);
+        auto arrow = [&] (juce::Rectangle<int> r, bool left)
+        {
+            juce::Path a; const auto c = r.toFloat().getCentre();
+            if (left) a.addTriangle (c.x + 3, c.y - 4, c.x + 3, c.y + 4, c.x - 3, c.y);
+            else      a.addTriangle (c.x - 3, c.y - 4, c.x - 3, c.y + 4, c.x + 3, c.y);
+            g.setColour (col::text.withAlpha (0.8f)); g.fillPath (a);
+        };
+        arrow (prevR, true); arrow (nextR, false);
+        g.setColour (col::deck (deck)); g.drawText ("BANK " + juce::String (bank + 1), bankR, juce::Justification::centred);
+        b.removeFromTop (3);
+        const int w = (b.getWidth() - 3 * 4) / 4;
+        auto& v = vinylbank::slots();
+        for (int i = 0; i < vinylbank::kSlots; ++i)
+        {
+            cells[i] = b.withX (b.getX() + i * (w + 4)).withWidth (w);
+            const auto& sl = v[(size_t) (bank * vinylbank::kSlots + i)];
+            const bool used = sl.file.isNotEmpty(), loaded = used && sl.file == proc.vinylFile[deck];
+            auto r = cells[i].toFloat();
+            g.setColour (loaded ? col::deck (deck).withAlpha (0.30f) : (hoverCell == i ? col::padTop.brighter (0.1f) : col::padBottom));
+            g.fillRoundedRectangle (r, 4.0f);
+            g.setColour (loaded ? col::deck (deck) : (used ? col::line.brighter (0.3f) : col::line));
+            g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
+            g.setFont (fnt (used ? 10.0f : 12.0f, used));
+            g.setColour (used ? col::text : col::faint);
+            g.drawFittedText (used ? sl.name : juce::String ("+"), cells[i].reduced (3, 1), juce::Justification::centred, 2, 0.75f);
+        }
+    }
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        int h = -1;
+        for (int i = 0; i < vinylbank::kSlots; ++i) if (cells[i].contains (e.getPosition())) h = i;
+        hoverCell = h;
+    }
+    void mouseExit (const juce::MouseEvent&) override { hoverCell = -1; }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        const auto pt = e.getPosition();
+        if (prevR.contains (pt)) { bank = (bank + vinylbank::kBanks - 1) % vinylbank::kBanks; ask(); return; }
+        if (nextR.contains (pt) || bankR.contains (pt)) { bank = (bank + 1) % vinylbank::kBanks; ask(); return; }
+        for (int i = 0; i < vinylbank::kSlots; ++i)
+            if (cells[i].contains (pt))
+            {
+                const int idx = bank * vinylbank::kSlots + i;
+                if (e.mods.isPopupMenu()) { slotMenu (idx); return; }
+                if (vinylbank::slots()[(size_t) idx].file.isNotEmpty()) loadSlot (idx); else saveHere (idx);
+                return;
+            }
+    }
+
+private:
+    SpinProcessor& proc;
+    const int deck;
+    int bank = 0, shown = -1, hoverCell = -1;
+    juce::Rectangle<int> prevR, nextR, bankR, cells[vinylbank::kSlots];
+    std::unique_ptr<juce::FileChooser> chooser;
+
+    // le vinyle de la case part sur la platine (sans s'arreter si elle joue deja un vinyle SPOKES)
+    void loadSlot (int idx)
+    {
+        const auto sl = vinylbank::slots()[(size_t) idx];
+        spin::SpokeProject pr;
+        if (! spin::loadSpokesFile (pr, juce::File (sl.file))) return;
+        proc.spokes[deck] = pr;
+        proc.vinylFile[deck] = sl.file;
+        proc.buildSpokes (deck, proc.isSpokeTrack (deck));
+        ask();
+    }
+    void saveHere (int idx)
+    {
+        if (proc.spokes[deck].slots.empty()) { assignFile (idx); return; }
+        spinAskName ("Save the deck " + juce::String (deck == 0 ? "A" : "B") + " vinyl in this slot", "Vinyl " + juce::String (idx + 1), [this, idx] (const juce::String& name)
+        {
+            auto f = vinylbank::folder().getChildFile (juce::File::createLegalFileName (name)).withFileExtension ("spokes");
+            if (! spin::saveSpokesFile (proc.spokes[deck], f)) return;
+            vinylbank::slots()[(size_t) idx] = { name, f.getFullPathName() };
+            proc.vinylFile[deck] = f.getFullPathName();
+            vinylbank::save();
+            ask();
+        });
+    }
+    void assignFile (int idx)
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Vinyl for this slot", vinylbank::folder(), "*.spokes");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this, idx] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (! f.existsAsFile()) return;
+            vinylbank::slots()[(size_t) idx] = { f.getFileNameWithoutExtension(), f.getFullPathName() };
+            vinylbank::save();
+            ask();
+        });
+    }
+    void slotMenu (int idx)
+    {
+        const auto sl = vinylbank::slots()[(size_t) idx];
+        const bool used = sl.file.isNotEmpty();
+        const juce::String D (deck == 0 ? "A" : "B");
+        juce::PopupMenu m;
+        spinMenuHeader (m, NineHandsMenu::icoPreset, col::deck (deck), used ? sl.name : juce::String ("Empty slot"),
+                        "Bank " + juce::String (idx / vinylbank::kSlots + 1) + ", slot " + juce::String (idx % vinylbank::kSlots + 1));
+        m.addItem (1, "Load on deck " + D, used);
+        m.addItem (2, "Save deck " + D + " vinyl here", ! proc.spokes[deck].slots.empty());
+        m.addItem (3, "Load a vinyl file into this slot...");
+        m.addItem (4, "Rename...", used);
+        m.addSeparator();
+        m.addItem (5, "Clear slot", used);
+        m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, idx] (int r)
+        {
+            auto& s2 = vinylbank::slots()[(size_t) idx];
+            if (r == 1) loadSlot (idx);
+            else if (r == 2)
+            {
+                if (s2.file.isNotEmpty())                      // la case a deja son fichier : il est remplace par le vinyle de la platine
+                {
+                    spin::saveSpokesFile (proc.spokes[deck], juce::File (s2.file));
+                    proc.vinylFile[deck] = s2.file;
+                    vinylbank::save();
+                }
+                else saveHere (idx);
+            }
+            else if (r == 3) assignFile (idx);
+            else if (r == 4) spinAskName ("Rename vinyl", s2.name, [this, idx] (const juce::String& t) { vinylbank::slots()[(size_t) idx].name = t; vinylbank::save(); ask(); });
+            else if (r == 5) { s2 = {}; vinylbank::save(); }
+            ask();
+        });
+    }
+};
+
 class DeckPanel : public juce::Component, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget
 {
 public:
@@ -1884,9 +2206,9 @@ public:
         : proc (p), deck (d), header (p, d), overview (p, d), platter (p, d),
           pitch (p, deckParam (pPitchA, d), juce::Slider::LinearVertical, col::deck (d), true),
           cue ("CUE", col::cue), play ("PLAY", col::play), sync ("SYNC", col::deck (d)), rev ("REV", col::red),
-          pDown ("PITCH -", col::dim), pUp ("PITCH +", col::dim), range ("8 %", col::dim), beat (p, d)
+          pDown ("PITCH -", col::dim), pUp ("PITCH +", col::dim), range ("8 %", col::dim), beat (p, d), vinyls (p, d)
     {
-        for (auto* c : std::initializer_list<juce::Component*> { &header, &overview, &platter, &pitch, &cue, &play, &sync, &rev, &pDown, &pUp, &range, &beat })
+        for (auto* c : std::initializer_list<juce::Component*> { &header, &overview, &platter, &pitch, &cue, &play, &sync, &rev, &pDown, &pUp, &range, &beat, &vinyls })
             addAndMakeVisible (c);
         cue.setBig (true); play.setBig (true);
 
@@ -1921,7 +2243,7 @@ public:
 
     void tick()
     {
-        header.tick(); overview.tick(); platter.tick(); pitch.tick(); beat.tick();
+        header.tick(); overview.tick(); platter.tick(); pitch.tick(); beat.tick(); vinyls.tick();
         for (auto* p : { &cue, &play, &sync, &rev, &pDown, &pUp, &range }) p->tick();
         {   // SPOKES : PITCH - / + deviennent RING - / + (ABS) ou TURN - / + (REL)
             const auto t = proc.track (deck);
@@ -2043,7 +2365,7 @@ public:
     }
 
     // boutons places sous le mixer (disposition 2)
-    juce::Array<juce::Component*> movableButtons() { return { &pDown, &pUp, &sync, &rev, &cue, &play, &beat }; }
+    juce::Array<juce::Component*> movableButtons() { return { &pDown, &pUp, &sync, &rev, &cue, &play, &beat, &vinyls }; }
     // groupe de la platine dans r : PITCH - / PITCH + en haut, BEAT, puis SYNC / REV a cote de CUE / PLAY ; rend la zone de la legende BEAT
     juce::Rectangle<int> placeButtons (juce::Rectangle<int> r)
     {
@@ -2055,6 +2377,8 @@ public:
         r.removeFromTop (10);
         auto beatL = r.removeFromTop (14);
         beat.setBounds (r.removeFromTop (16));
+        r.removeFromTop (10);
+        vinyls.setBounds (r.removeFromTop (42));               // banques de vinyles SPOKES
         auto rowP = r.removeFromBottom (48);
         r.removeFromBottom (gap);
         auto rowC = r.removeFromBottom (48);
@@ -2093,6 +2417,7 @@ private:
     ParamSlider pitch;
     Pad cue, play, sync, rev, pDown, pUp, range;
     BeatPhase beat;
+    VinylBank vinyls;
     juce::Rectangle<int> pitchLabel, pitchValue, beatLabel;
     bool dragOver = false, drawnHot = false;
 };
@@ -3309,7 +3634,7 @@ static juce::PopupMenu spinControlMenu (SpinProcessor& p, int param)
     juce::PopupMenu m;
     const juce::String name (spin::kParamNames[param]);
     const auto a = spinAssign (p, param);
-    m.addSectionHeader (name + "  |  MIDI: " + a);
+    spinMenuHeader (m, NineHandsMenu::icoKnob, col::deckA, name, "MIDI: " + a);
     m.addItem (1000 + param, "MIDI Learn: " + name, true, p.learnTarget.load() == param);
     m.addItem (1100 + param, "Clear MIDI: " + name, a != "not assigned");
     m.addItem (1200, "Cancel MIDI learn", p.learnTarget.load() >= 0);
@@ -3329,7 +3654,7 @@ juce::PopupMenu SpinContent::buildMenu()
     auto* ed = findParentComponentOfClass<SpinEditor>();
     if (ed == nullptr) ed = dynamic_cast<SpinEditor*> (getParentComponent());
     juce::PopupMenu m, ctl, jog, size, defSizes;
-    m.addSectionHeader ("Spindeck  |  DJ decks  v" JucePlugin_VersionString);
+    spinMenuHeader (m, NineHandsMenu::icoPedal, col::deckA, "Spindeck", "DJ decks  v" JucePlugin_VersionString);
     m.addItem (16, "Choose music folder...");
     m.addSeparator();
     ctl.addItem (10, "ION Discover DJ", true, proc.controller.load() == 0);
@@ -3483,6 +3808,7 @@ void SpinContent::showMenu()
 //==============================================================================
 SpinEditor::SpinEditor (SpinProcessor& p) : juce::AudioProcessorEditor (&p), proc (p)
 {
+    if (spinEditorsOpen++ == 0) juce::LookAndFeel::setDefaultLookAndFeel (&spinMenuLnf());   // tous les menus clic droit au design NINE HANDS | DSP
     setOpaque (true);
     content = std::make_unique<SpinContent> (proc);
     addAndMakeVisible (*content);
@@ -3495,7 +3821,12 @@ SpinEditor::SpinEditor (SpinProcessor& p) : juce::AudioProcessorEditor (&p), pro
     startTimerHz (30);
 }
 
-SpinEditor::~SpinEditor() { stopTimer(); }
+SpinEditor::~SpinEditor()
+{
+    stopTimer();
+    juce::PopupMenu::dismissAllActiveMenus();
+    if (--spinEditorsOpen == 0) juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+}
 
 void SpinEditor::normalLimits()
 {
@@ -3660,6 +3991,24 @@ void SpinEditor::openColourPicker (int which)
     addAndMakeVisible (layer.release());                       // le calque se detruit lui-meme a la fermeture
 }
 
+void SpinEditor::openLabelColourPicker (int deck)
+{
+    deck = juce::jlimit (0, 1, deck);
+    const auto cur = proc.labels[deck].colour;
+    const juce::Colour start = cur != 0 ? juce::Colour (cur) : col::deck (deck);
+    const float k = juce::jlimit (0.85f, 1.6f, (float) getWidth() / 1100.0f);
+    auto picker = std::make_unique<WigaColourPicker> (juce::String ("Label colour  -  deck ") + (deck == 0 ? "A" : "B"), start, k, SpinProcessor::settingsName());
+    juce::Component::SafePointer<SpinEditor> sp (this);
+    auto set = [sp, deck] (juce::uint32 c) { if (sp == nullptr) return; sp->proc.labels[deck].colour = c; ++sp->proc.labelVersion; };
+    picker->onChange = [set] (juce::Colour c) { set (c.getARGB() | 0xff000000u); };
+    picker->onCommit = [set] (juce::Colour c) { set (c.getARGB() | 0xff000000u); };
+    picker->onDefault = [set] { set (0); };
+    const auto nearR = juce::Rectangle<int> (getWidth() - 260, 0, 240, (int) std::lround (52.0 * getWidth() / 1600.0));
+    auto layer = std::make_unique<WigaPickerLayer> (std::move (picker), nearR, getLocalBounds());
+    pickerLayer = layer.get();
+    addAndMakeVisible (layer.release());
+}
+
 void SpinEditor::askRepaint (juce::Component& c, juce::Rectangle<int> area)
 {
     if (repaintAskedMs == 0) repaintAskedMs = juce::Time::getMillisecondCounter();
@@ -3818,3 +4167,32 @@ void spinOpenDialEditor (juce::Component* from, int deck)
     if (auto* c = from->findParentComponentOfClass<SpinContent>()) c->openDialEditor (deck);
 }
 
+
+// apercu d'un menu clic droit (outil de verification) : en-tete + lignes ("-" = separateur, "*" en tete = coche, "!" = inactif)
+juce::Image spinRenderMenuPreview (const juce::String& title, const juce::String& sub, const juce::StringArray& items, int highlight)
+{
+    auto& lnf = spinMenuLnf();
+    const int W = 300, rowH = 32, sepH = 11, headH = 52;
+    int H = 14 + headH + sepH;
+    for (auto& it : items) H += it == "-" ? sepH : rowH;
+    juce::Image img (juce::Image::ARGB, W * 2, H * 2, true);
+    juce::Graphics g (img);
+    g.addTransform (juce::AffineTransform::scale (2.0f));
+    lnf.drawPopupMenuBackground (g, W, H);
+    NineHandsMenu::Header hd (lnf.f, NineHandsMenu::icoPreset, juce::Colour (0xffffc23d), title, sub);
+    hd.setBounds (7, 7, W - 14, headH);
+    { juce::Graphics::ScopedSaveState ss (g); g.setOrigin (7, 7); hd.paint (g); }
+    int y = 7 + headH;
+    lnf.drawPopupMenuItem (g, { 7, y, W - 14, sepH }, true, false, false, false, false, {}, {}, nullptr, nullptr);
+    y += sepH;
+    int idx = 0;
+    for (auto& it : items)
+    {
+        if (it == "-") { lnf.drawPopupMenuItem (g, { 7, y, W - 14, sepH }, true, false, false, false, false, {}, {}, nullptr, nullptr); y += sepH; continue; }
+        auto t = it; const bool tick = t.startsWith ("*"), off = t.startsWith ("!");
+        if (tick || off) t = t.substring (1);
+        lnf.drawPopupMenuItem (g, { 7, y, W - 14, rowH }, false, ! off, idx == highlight, tick, false, t, {}, nullptr, nullptr);
+        y += rowH; ++idx;
+    }
+    return img;
+}

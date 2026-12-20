@@ -490,7 +490,10 @@ private:
     void padMenu (int i)
     {
         juce::PopupMenu m;
-        m.addSectionHeader (prj().pads[bank][(size_t) i].label);
+        spinMenuHeader (m, NineHandsMenu::icoPreset, col::cue, prj().pads[bank][(size_t) i].label,
+                        juce::String ("Pad, bank ") + juce::String::charToString ((juce::juce_wchar) ('A' + bank)));
+        m.addItem (3, "Rename...");
+        m.addSeparator();
         for (int b = 0; b < spin::kPadBanks; ++b)
             if (b != bank) m.addItem (10 + b, juce::String ("Move to bank ") + juce::String::charToString ((juce::juce_wchar) ('A' + b)));
         m.addSeparator();
@@ -500,6 +503,22 @@ private:
         {
             auto& pads = prj().pads[bank];
             if (i >= (int) pads.size()) return;
+            if (r == 3)
+            {
+                const int bk = bank;
+                spinAskName ("Rename pad", pads[(size_t) i].label, [this, bk, i] (const juce::String& t)
+                {
+                    auto& pp = prj().pads[bk];
+                    if (i >= (int) pp.size()) return;
+                    // le nom suit aussi sur le disque (sons poses depuis ce pad)
+                    for (auto& s : prj().slots)
+                        if (s.path == pp[(size_t) i].path && std::abs (s.startSec - pp[(size_t) i].startSec) < 1e-4 && s.label == pp[(size_t) i].label) s.label = t;
+                    pp[(size_t) i].label = t;
+                    repaint();
+                    if (onChange) onChange();
+                });
+                return;
+            }
             if (r == 1) { pads.erase (pads.begin() + i); sel = -1; }
             else if (r == 2) { pads.clear(); sel = -1; top = 0; }
             else if (r >= 10 && r < 10 + spin::kPadBanks) { prj().pads[r - 10].push_back (pads[(size_t) i]); pads.erase (pads.begin() + i); sel = -1; }
@@ -1050,13 +1069,24 @@ private:
         edited();
     }
 
+    void renameSlot (int l, int k)
+    {
+        const auto* s = prj().find (l, k);
+        if (s == nullptr) return;
+        spinAskName ("Rename sound", spin::slotLabel (*s), [this, l, k] (const juce::String& t)
+        {
+            for (auto& x : prj().slots) if (x.lane == l && x.spoke == k) x.label = t;
+            edited();
+        });
+    }
+
     void cellMenu (int l, int k)
     {
         auto& p = prj();
         const auto* s = p.find (l, k);
         juce::PopupMenu m;
-        m.addSectionHeader ((p.mode == 0 ? "Ring " : "Turn ") + juce::String (l + 1) + "  |  spoke " + juce::String (k + 1)
-                            + (s != nullptr ? "  |  " + spin::slotLabel (*s) : juce::String()));
+        spinMenuHeader (m, NineHandsMenu::icoPreset, col::deck (deckIdx()), s != nullptr ? spin::slotLabel (*s) : juce::String ("Empty spoke"),
+                        (p.mode == 0 ? "Ring " : "Turn ") + juce::String (l + 1) + "  |  spoke " + juce::String (k + 1));
         const bool hasSel = proc.selected >= 0 && proc.selected < (int) proc.visible.size();
         m.addItem (1, "Put the selected library track here", hasSel);
         m.addItem (2, "Choose file...");
@@ -1067,6 +1097,7 @@ private:
             m.addItem (10 + i, "Gain " + juce::String (db[i] > 0 ? "+" : "") + juce::String ((int) db[i]) + " dB", s != nullptr, s != nullptr && std::abs (s->gainDb - db[i]) < 0.01f);
         }
         m.addSeparator();
+        m.addItem (21, "Rename...", s != nullptr);
         m.addItem (20, "Original length", s != nullptr && s->lengthSpokes > 0);
         m.addItem (3, "Clear spoke", s != nullptr);
         m.addItem (4, juce::String ("Clear ") + (p.mode == 0 ? "ring " : "turn ") + juce::String (l + 1));
@@ -1080,6 +1111,7 @@ private:
             else if (r == 4) { for (int i = 0; i < pp.spokes; ++i) pp.clear (l, i); edited(); }
             else if (r >= 10 && r < 16) { const float db[6] = { 6.0f, 3.0f, 0.0f, -3.0f, -6.0f, -12.0f }; pp.setGain (l, k, db[r - 10]); edited(); }
             else if (r == 20) { pp.setLength (l, k, 0.0f, false); edited(); }
+            else if (r == 21) renameSlot (l, k);
         });
     }
 
@@ -1125,6 +1157,101 @@ private:
     juce::File lastVinyl;
 };
 
+// bibliotheque compacte (editeur du disque) : clic = ecoute, glisser sur un rayon ou sur les pads, double-clic = nouveau pad
+class LibList : public Live
+{
+public:
+    explicit LibList (SpinProcessor& p) : proc (p) {}
+    std::function<void (const juce::File&)> onAddPad;
+
+    void tick() { if (proc.libraryVersion != shownVersion) { shownVersion = proc.libraryVersion; repaint(); } }
+    void paint (juce::Graphics& g) override
+    {
+        painted();
+        auto b = getLocalBounds();
+        auto head = b.removeFromTop (22);
+        g.setColour (col::text); g.setFont (fnt (12.0f, true));
+        g.drawText ("LIBRARY", head.removeFromLeft (80), juce::Justification::centredLeft);
+        g.setColour (col::dim); g.setFont (fnt (11.0f));
+        g.drawText (juce::String ((int) proc.visible.size()) + " tracks", head, juce::Justification::centredLeft);
+        b.removeFromTop (3);
+        list = b;
+        g.setColour (juce::Colour (0xff15171a)); g.fillRoundedRectangle (list.toFloat(), 4.0f);
+        g.setColour (col::line); g.drawRoundedRectangle (list.toFloat().reduced (0.5f), 4.0f, 1.0f);
+        if (proc.visible.empty())
+        {
+            g.setColour (col::dim);
+            g.drawFittedText ("No tracks: choose the music folder in the LIBRARY panel.", list.reduced (8), juce::Justification::centred, 3);
+            return;
+        }
+        juce::Graphics::ScopedSaveState ss (g);
+        g.reduceClipRegion (list.reduced (1));
+        for (int i = top; i < (int) proc.visible.size(); ++i)
+        {
+            auto r = rowRect (i);
+            if (r.getY() > list.getBottom()) break;
+            const auto& e = proc.library[(size_t) proc.visible[(size_t) i]];
+            if (i == sel) { g.setColour (col::deckA.withAlpha (0.22f)); g.fillRect (r); }
+            else if (i == hover) { g.setColour (juce::Colours::white.withAlpha (0.06f)); g.fillRect (r); }
+            g.setColour (col::text); g.setFont (fnt (11.5f, i == sel));
+            const auto name = e.artist.isNotEmpty() ? e.artist + " - " + e.title : e.title;
+            g.drawText (name, r.withTrimmedLeft (8).withTrimmedRight (44), juce::Justification::centredLeft, true);
+            g.setColour (col::dim); g.setFont (fnt (10.5f));
+            g.drawText (e.format, r.withTrimmedRight (6), juce::Justification::centredRight);
+        }
+    }
+    void mouseMove (const juce::MouseEvent& e) override { const int h = rowAt (e.getPosition()); if (h != hover) { hover = h; repaint(); } }
+    void mouseExit (const juce::MouseEvent&) override { hover = -1; repaint(); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        const int i = rowAt (e.getPosition());
+        if (i < 0) return;
+        sel = i; repaint();
+        if (e.mods.isPopupMenu())
+        {
+            juce::PopupMenu m;
+            const auto f = file (i);
+            spinMenuHeader (m, NineHandsMenu::icoLoad, col::deckA, f.getFileNameWithoutExtension(), "Library");
+            m.addItem (1, "Listen");
+            m.addItem (2, "Add as pad");
+            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, f] (int r)
+            {
+                if (r == 1) proc.startPreview (f);
+                else if (r == 2 && onAddPad) onAddPad (f);
+            });
+            return;
+        }
+        proc.startPreview (file (i));
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (sel < 0 || e.getDistanceFromDragStart() < 5) return;
+        if (auto* dc = juce::DragAndDropContainer::findParentDragContainerFor (this))
+            if (! dc->isDragAndDropActive()) dc->startDragging ("lib:" + juce::String (sel), this);
+    }
+    void mouseDoubleClick (const juce::MouseEvent& e) override { const int i = rowAt (e.getPosition()); if (i >= 0 && onAddPad) onAddPad (file (i)); }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+    {
+        top = juce::jlimit (0, juce::jmax (0, (int) proc.visible.size() - visibleRows()), top - (int) std::round (w.deltaY * 6.0f));
+        repaint();
+    }
+
+private:
+    SpinProcessor& proc;
+    juce::Rectangle<int> list;
+    int top = 0, sel = -1, hover = -1, shownVersion = -1;
+    static constexpr int kRow = 20;
+    juce::File file (int i) const { return proc.library[(size_t) proc.visible[(size_t) i]].file; }
+    juce::Rectangle<int> rowRect (int i) const { return { list.getX() + 1, list.getY() + 2 + (i - top) * kRow, list.getWidth() - 2, kRow }; }
+    int visibleRows() const { return juce::jmax (1, (list.getHeight() - 4) / kRow); }
+    int rowAt (juce::Point<int> p) const
+    {
+        if (! list.contains (p)) return -1;
+        const int i = top + (p.y - list.getY() - 2) / kRow;
+        return i >= 0 && i < (int) proc.visible.size() ? i : -1;
+    }
+};
+
 //==============================================================================
 // editeur du disque (double-clic sur une platine) : comme l'onglet Arrange de SpokeBank.
 // A gauche les pads (banques A-D) ; au centre le disque avec ses anneaux (ou tours) et ses rayons : on y glisse les sons,
@@ -1134,7 +1261,7 @@ class DialEditor : public Live, public juce::DragAndDropTarget, public juce::Fil
 {
 public:
     explicit DialEditor (SpinProcessor& p)
-        : proc (p), pads (p, [this] () -> spin::SpokeProject& { return prj(); }),
+        : proc (p), pads (p, [this] () -> spin::SpokeProject& { return prj(); }), lib (p),
           closeB ("CLOSE", col::text), absB ("ABS", col::text), relB ("REL", col::text),
           spkDn ("-", col::dim), spkUp ("+", col::dim), lanDn ("-", col::dim), lanUp ("+", col::dim),
           buildB ("BUILD & LOAD", col::cue), origB ("ORIGINAL LENGTH", col::text), stretchB ("STRETCH", col::text),
@@ -1142,6 +1269,12 @@ public:
     {
         setWantsKeyboardFocus (true);
         addAndMakeVisible (pads);
+        addAndMakeVisible (lib);
+        lib.onAddPad = [this] (const juce::File& f)
+        {
+            spin::SpokePad pd; pd.path = f.getFullPathName(); pd.label = f.getFileNameWithoutExtension().substring (0, 18);
+            pads.addPad (pd);
+        };
         for (auto* b : buttons()) { addAndMakeVisible (b); b->setCompact (true); }
         pads.onPull = [this] (int bk)
         {
@@ -1191,6 +1324,7 @@ public:
         if (! isVisible()) return;
         for (auto* b : buttons()) b->tick();
         pads.tick();
+        lib.tick();
         const auto t = proc.track (deck);
         const int sig = (t != nullptr ? t->id : -1) * 131 + (int) prj().slots.size() + proc.view[deck].lane.load() * 7;
         if (sig != shownSig) { shownSig = sig; mapDirty = true; repaint(); }
@@ -1217,7 +1351,12 @@ public:
         top.removeFromLeft (10);
         lanDn.setBounds (top.removeFromLeft (28).reduced (1, 5)); lanVal = top.removeFromLeft (80); lanUp.setBounds (top.removeFromLeft (28).reduced (1, 5));
         b.removeFromTop (8);
-        pads.setBounds (b.removeFromLeft (270));
+        {
+            auto left = b.removeFromLeft (290);                    // pads en haut, bibliotheque en dessous
+            pads.setBounds (left.removeFromTop (left.getHeight() * 52 / 100));
+            left.removeFromTop (10);
+            lib.setBounds (left);
+        }
         b.removeFromLeft (14);
         auto right = b.removeFromRight (230);
         b.removeFromRight (14);
@@ -1323,10 +1462,8 @@ public:
     void mouseMove (const juce::MouseEvent& e) override
     {
         int l, k;
-        auto cur = juce::MouseCursor::NormalCursor;
-        if (handleAt (e.position, l, k)) cur = juce::MouseCursor::LeftRightResizeCursor;
-        else if (soundAt (e.position, l, k)) cur = juce::MouseCursor::DraggingHandCursor;
-        setMouseCursor (cur);
+        if (handleAt (e.position, l, k)) { setMouseCursor (spokesview::resizeCursor (angOf (k + spanOf (l, k)))); return; }
+        setMouseCursor (soundAt (e.position, l, k) ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
     }
     void mouseDown (const juce::MouseEvent& e) override
     {
@@ -1356,6 +1493,7 @@ public:
             if (d < -juce::MathConstants<float>::pi) d += juce::MathConstants<float>::twoPi;
             lastA = a;
             dragLen = juce::jlimit (0.1f, (float) prj().spokes * (prj().mode == 0 ? 1.0f : 2.0f), dragLen + d / stepA());
+            setMouseCursor (spokesview::resizeCursor (angOf (sel.second + dragLen)));
             repaint (dialArea);
         }
         else if (mode == MoveMode && e.getDistanceFromDragStart() > 4)
@@ -1402,8 +1540,15 @@ public:
     {
         hover = { -1, -1 };
         int l, k;
-        if (! cellAt (d.localPosition.toFloat(), l, k)) { repaint(); return; }
         const auto t = d.description.toString();
+        if (t.startsWith ("lib:") && pads.getBounds().contains (d.localPosition))      // morceau -> nouveau pad
+        {
+            const int row = t.fromFirstOccurrenceOf ("lib:", false, false).getIntValue();
+            if (row >= 0 && row < (int) proc.visible.size()) lib.onAddPad (proc.library[(size_t) proc.visible[(size_t) row]].file);
+            repaint();
+            return;
+        }
+        if (! cellAt (d.localPosition.toFloat(), l, k)) { repaint(); return; }
         if (t.startsWith ("pad:"))
         {
             const auto r = juce::StringArray::fromTokens (t.fromFirstOccurrenceOf ("pad:", false, false), ":", "");
@@ -1445,6 +1590,7 @@ public:
 private:
     SpinProcessor& proc;
     PadBoard pads;
+    LibList lib;
     Pad closeB, absB, relB, spkDn, spkUp, lanDn, lanUp, buildB, origB, stretchB, gainDn, gainUp, playB, delB;
     juce::Rectangle<int> titleArea, spkVal, lanVal, dialArea, inspector, hintArea;
     std::pair<int, int> sel { -1, -1 }, hover { -1, -1 };
@@ -1513,8 +1659,10 @@ private:
         auto* s = selSlot();
         if (s == nullptr) return;
         juce::PopupMenu m;
-        m.addSectionHeader (spin::slotLabel (*s));
+        spinMenuHeader (m, NineHandsMenu::icoPreset, col::deck (deck), spin::slotLabel (*s),
+                        (prj().mode == 0 ? "Ring " : "Turn ") + juce::String (s->lane + 1) + "  |  spoke " + juce::String (s->spoke + 1));
         m.addItem (1, "Listen");
+        m.addItem (7, "Rename...");
         m.addItem (2, "Original length", s->lengthSpokes > 0);
         m.addItem (3, "Stretch (pitch follows)", true, s->stretch);
         m.addItem (4, "Fit to 1 spoke");
@@ -1526,6 +1674,16 @@ private:
             auto* ss = selSlot();
             if (ss == nullptr || r == 0) return;
             if (r == 1) { listen (*ss); return; }
+            if (r == 7)
+            {
+                const int l = ss->lane, k = ss->spoke;
+                spinAskName ("Rename sound", spin::slotLabel (*ss), [this, l, k] (const juce::String& t)
+                {
+                    for (auto& x : prj().slots) if (x.lane == l && x.spoke == k) x.label = t;
+                    edited();
+                });
+                return;
+            }
             if (r == 2) prj().setLength (ss->lane, ss->spoke, 0.0f, false);
             else if (r == 3) prj().setLength (ss->lane, ss->spoke, ss->lengthSpokes > 0 ? ss->lengthSpokes : spanOf (ss->lane, ss->spoke), ! ss->stretch);
             else if (r == 4 || r == 5) prj().setLength (ss->lane, ss->spoke, (float) (r - 3), true);

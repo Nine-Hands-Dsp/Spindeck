@@ -95,6 +95,17 @@ public:
     spin::SpokeProject spokes[2];
     std::atomic<int> spokesDeck { 0 };                         // platine editee dans le panneau SPOKES
     std::atomic<bool> spokesToggle { false };                  // panneau SPOKES ouvert
+    // etiquette du vinyle (rond central) : textes, couleur, image importee ; gardee avec le projet
+    struct LabelStyle
+    {
+        juce::String title { "SPINDECK" }, sub { "NINE HANDS | DSP" }, side, rpm { "33 1/3 RPM" };   // side vide = SIDE A / SIDE B
+        juce::uint32 colour = 0;                                // 0 = couleur de la platine
+        juce::String image;                                     // image importee (chemin), vide = papier
+        bool hideText = false;
+    };
+    LabelStyle labels[2];
+    std::atomic<int> labelVersion { 0 };
+    juce::String vinylFile[2];                                 // vinyle .spokes charge depuis une banque (case allumee)                       // change a chaque modification (les platines redessinent)
     juce::File chopSource;                                     // fichier complet ouvert dans le decoupeur (garde avec le projet)
     std::atomic<int> previewStems { 0 };                       // pre-ecoute du decoupeur : 1 voix, 2 instruments, 4 basses coupes
     void buildSpokes (int deck, bool keepPlaying = false);    // keepPlaying : reglage sur le disque, la platine continue

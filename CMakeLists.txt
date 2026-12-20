@@ -6,7 +6,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
 endif()
 
-project(Spindeck VERSION 1.2.3)
+project(Spindeck VERSION 1.2.4)
 
 # JUCE 8.0.15 :
 #  1) dossier indique avec -DJUCE_DIR=...            (copie locale)
@@ -28,7 +28,8 @@ else()
 endif()
 
 juce_add_binary_data(SpinAssets SOURCES nine_hands_logo_blanc.png nine_hands_logo_noir.png
-    assets/arm.png assets/arm_shadow.png assets/arm_base.png assets/lever.png assets/lever_up.png)
+    assets/arm.png assets/arm_shadow.png assets/arm_base.png assets/lever.png assets/lever_up.png
+    assets/fonts/Poppins-Regular.ttf assets/fonts/Poppins-Medium.ttf assets/fonts/Poppins-Bold.ttf)
 
 if(APPLE)
   set(SPIN_FORMATS VST3 AU Standalone)

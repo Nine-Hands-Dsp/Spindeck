@@ -36,6 +36,7 @@ static void writeTestTrack (const juce::File& f, double bpm, double seconds, dou
 extern int gLayout;
 juce::Image spinRenderSpokeMap (const spin::Track& t, const juce::String& title);
 void spinOpenDialEditor (juce::Component* from, int deck);
+juce::Image spinRenderMenuPreview (const juce::String& title, const juce::String& sub, const juce::StringArray& items, int highlight);
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -421,6 +422,19 @@ int main (int argc, char** argv)
             std::cout << "pads saved: A=" << back2.pads[0].size() << " B=" << back2.pads[1].size() << " stems=" << back2.pads[0][5].stems << std::endl;
         }
 
+        // banques de vinyles : deux vinyles enregistres dans la banque 1
+        {
+            auto vd = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("NINE HANDS").getChildFile ("Spindeck").getChildFile ("Vinyls");
+            vd.createDirectory();
+            spin::saveSpokesFile (proc->spokes[0], vd.getChildFile ("Baby scratch kit.spokes"));
+            spin::saveSpokesFile (proc->spokes[1], vd.getChildFile ("Battle routine 1.spokes"));
+            juce::XmlElement x ("VINYLBANKS");
+            auto* e1 = x.createNewChildElement ("SLOT"); e1->setAttribute ("i", 0); e1->setAttribute ("name", "Baby scratch kit"); e1->setAttribute ("file", vd.getChildFile ("Baby scratch kit.spokes").getFullPathName());
+            auto* e2 = x.createNewChildElement ("SLOT"); e2->setAttribute ("i", 1); e2->setAttribute ("name", "Battle routine 1"); e2->setAttribute ("file", vd.getChildFile ("Battle routine 1.spokes").getFullPathName());
+            x.writeTo (vd.getChildFile ("banks.xml"));
+            proc->vinylFile[0] = vd.getChildFile ("Baby scratch kit.spokes").getFullPathName();
+        }
+
         // interface : platines SPOKES puis panneau
         proc->theme = 0;
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc->createEditor());
@@ -432,8 +446,28 @@ int main (int argc, char** argv)
             auto f = out.getChildFile (n); f.deleteFile();
             if (auto os = f.createOutputStream()) png.writeImageToStream (img, *os);
         };
+        // etiquette personnalisee (platine B) : titre, couleur, image importee
+        {
+            juce::Image pic (juce::Image::RGB, 400, 400, true);
+            { juce::Graphics pg (pic); juce::ColourGradient gr (juce::Colour (0xff6a00ff), 0, 0, juce::Colour (0xffff3d7f), 400, 400, false); pg.setGradientFill (gr); pg.fillAll();
+              pg.setColour (juce::Colours::white.withAlpha (0.25f)); for (int i = 0; i < 12; ++i) pg.drawEllipse (200 - i * 16.0f, 200 - i * 16.0f, i * 32.0f, i * 32.0f, 3.0f); }
+            auto pf = out.getChildFile ("label_pic.png"); pf.deleteFile();
+            if (auto os = pf.createOutputStream()) png.writeImageToStream (pic, *os);
+            proc->labels[1].title = "MY BATTLE"; proc->labels[1].sub = "DJ WIGA"; proc->labels[1].side = "SIDE B"; proc->labels[1].image = pf.getFullPathName();
+            proc->labels[0].colour = 0xffe8e2d0; proc->labels[0].title = "SCRATCH TOOL";
+            ++proc->labelVersion;
+            for (int i = 0; i < 6; ++i) { run (2); mm->runDispatchLoopUntil (40); }
+            snap ("label_custom.png", ed->getLocalBounds(), 1.0f);
+            auto mimg = spinRenderMenuPreview ("Groove cut 1", "Pad, bank A", { "Rename...", "-", "Move to bank B", "Move to bank C", "Move to bank D", "-", "Delete pad", "Clear bank" }, 0);
+            auto mf = out.getChildFile ("menu_pad.png"); mf.deleteFile();
+            if (auto os = mf.createOutputStream()) png.writeImageToStream (mimg, *os);
+            auto limg = spinRenderMenuPreview ("Label", "Deck B", { "Title...  (MY BATTLE)", "Subtitle...  (DJ WIGA)", "Side...  (SIDE B)", "Speed...  (33 1/3 RPM)", "Hide text", "-", "Label colour...", "!Deck colour (default)", "-", "Import image...", "Remove image", "-", "Reset label" }, 9);
+            auto lf = out.getChildFile ("menu_label.png"); lf.deleteFile();
+            if (auto os = lf.createOutputStream()) png.writeImageToStream (limg, *os);
+        }
         snap ("spokes_decks.png", ed->getLocalBounds(), 1.0f);
         snap ("spokes_deck_zoom.png", { 12, 300, 640, 600 }, 2.0f);
+        snap ("vinyl_banks.png", { 664, 600, 272, 300 }, 2.0f);
         snap ("lift_zoom.png", { 380, 560, 230, 200 }, 4.0f);
         proc->spokesToggle = true;
         for (int i = 0; i < 6; ++i) { run (2); mm->runDispatchLoopUntil (40); }
