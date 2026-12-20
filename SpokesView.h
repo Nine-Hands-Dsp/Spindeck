@@ -126,7 +126,7 @@ namespace spokesview
     // formes d'onde circulaires, une bande par anneau (ou par tour), construites une fois puis tournees au dessin
     struct Dial
     {
-        struct Run { int lane, colour; juce::Path path; };
+        struct Run { int lane, colour; juce::Path path, sector; };
         std::vector<Run> runs;
         juce::Point<float> c;
         float rOut = 0, rIn = 0, dir = 1;
@@ -145,7 +145,9 @@ namespace spokesview
             for (int L = 0; L < m.lanes; ++L)
             {
                 const int band = single ? 0 : L;
-                const float rm = rOut - (band + 0.5f) * bw, hw = bw * 0.44f;
+                // comme sur la carte SpokeBank : l'onde part du bord interieur du sillon et monte vers l'exterieur
+                const float rBase = rOut - (band + 1) * bw + bw * 0.06f, hw = bw * 0.88f;
+                const float r1 = rOut - band * bw, r0 = r1 - bw;
                 int b = 0;
                 while (b < kBins)
                 {
@@ -162,13 +164,18 @@ namespace spokesview
                     for (int i = b; i <= last; ++i)
                     {
                         const float a = shape (m.wave[(size_t) (L * kBins + juce::jmin (i, kBins - 1))]) * hw;
-                        auto q = pt (i, rm + a);
+                        auto q = pt (i, rBase + a);
                         if (i == b) p.startNewSubPath (q); else p.lineTo (q);
                     }
-                    for (int i = last; i >= b; --i)
-                        p.lineTo (pt (i, rm - shape (m.wave[(size_t) (L * kBins + i)]) * hw));
+                    for (int i = last; i >= b; --i) p.lineTo (pt (i, rBase));     // retour le long du bord interieur du sillon
                     p.closeSubPath();
-                    runs.push_back ({ L, own, std::move (p) });
+                    juce::Path sec;                                     // secteur du son (fond clair et contour)
+                    if (own >= 0)
+                    {
+                        const float a0 = dir * (off + b * step), a1 = dir * (off + (last + 1) * step);
+                        sec.addPieSegment (c.x - r1, c.y - r1, 2 * r1, 2 * r1, juce::jmin (a0, a1), juce::jmax (a0, a1), r0 / r1);
+                    }
+                    runs.push_back ({ L, own, std::move (p), std::move (sec) });
                     b = e;
                 }
             }
@@ -196,6 +203,13 @@ namespace spokesview
                 if (onlyLane && r.lane != juce::jlimit (0, m.lanes - 1, lane)) continue;
                 const bool active = onlyLane || lane < 0 || r.lane == lane;
                 const auto colr = r.colour < 0 ? juce::Colour (0xff6a7078) : soundColour (r.colour);
+                if (! r.sector.isEmpty())
+                {
+                    g.setColour (colr.withAlpha (active ? 0.13f : 0.05f));
+                    g.fillPath (r.sector, tr);
+                    g.setColour (colr.withAlpha (active ? 0.55f : 0.2f));
+                    g.strokePath (r.sector, juce::PathStrokeType (1.0f), tr);
+                }
                 g.setColour (colr.withAlpha (active ? 0.92f : 0.38f));
                 g.fillPath (r.path, tr);
             }
@@ -289,8 +303,9 @@ namespace spokesview
         const int dialPx = m.mode == 0 ? 1400 : 560;
         const int legendW = 620;
         const int W = cols * dialPx + legendW, H = juce::jmax (rows * (dialPx + 60) + 140, 900);
-        juce::Image img (juce::Image::RGB, W, H, true);
-        juce::Graphics g (img);
+        // carte a imprimer : papier clair, encre sombre (comme la carte SpokeBank) ; les couleurs des sons restent pour les reperer
+        juce::Image dark (juce::Image::RGB, W, H, true);
+        juce::Graphics g (dark);
         g.fillAll (juce::Colour (0xff111214));
         g.setColour (juce::Colours::white);
         g.setFont (fnt (44.0f, true));
@@ -349,6 +364,25 @@ namespace spokesview
         g.setColour (juce::Colours::white.withAlpha (0.4f));
         g.setFont (fnt (16.0f));
         g.drawText ("SPINDECK  |  NINE HANDS | DSP", lx, H - 40, legendW - 40, 24, juce::Justification::centredLeft);
+        // inversion des gris (fond -> papier creme, texte -> encre), couleurs des sons conservees en teinte
+        juce::Image img (juce::Image::RGB, W, H, true);
+        {
+            const juce::Image::BitmapData src (dark, juce::Image::BitmapData::readOnly), dst (img, juce::Image::BitmapData::writeOnly);
+            for (int y = 0; y < H; ++y)
+                for (int x = 0; x < W; ++x)
+                {
+                    const auto c = src.getPixelColour (x, y);
+                    const float sat = c.getSaturation(), br = c.getBrightness();
+                    juce::Colour o;
+                    if (sat * br < 0.16f)                                    // gris et teintes sombres : on inverse vers le papier
+                    {
+                        const float v = 1.0f - br;
+                        o = juce::Colour (0xff2a2825).interpolatedWith (juce::Colour (0xfff1ede4), v);
+                    }
+                    else o = c.withBrightness (juce::jmin (1.0f, br * 0.85f)).interpolatedWith (juce::Colour (0xfff1ede4), 0.25f * (1.0f - br));
+                    dst.setPixelColour (x, y, o);
+                }
+        }
         return img;
     }
 }

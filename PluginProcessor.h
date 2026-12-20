@@ -96,6 +96,7 @@ public:
     std::atomic<int> spokesDeck { 0 };                         // platine editee dans le panneau SPOKES
     std::atomic<bool> spokesToggle { false };                  // panneau SPOKES ouvert
     juce::File chopSource;                                     // fichier complet ouvert dans le decoupeur (garde avec le projet)
+    std::atomic<int> previewStems { 0 };                       // pre-ecoute du decoupeur : 1 voix, 2 instruments, 4 basses coupes
     void buildSpokes (int deck, bool keepPlaying = false);    // keepPlaying : reglage sur le disque, la platine continue
     bool isSpokeTrack (int deck) const { return current[(size_t) deck] != nullptr && current[(size_t) deck]->spokeMode > 0; }
     std::shared_ptr<spin::SpokeResult> spokeResult (int deck) const { return lastSpoke[(size_t) deck]; }
@@ -258,6 +259,7 @@ private:
     std::atomic<int> previewAppliedId { 0 };
     std::atomic<bool> previewStopReq { false };
     std::atomic<double> previewStopAtSec { -1.0 };
+    spin::StemSplitter pvStems;
     std::atomic<double> previewSeekReq { -1.0 };
     Preview* pv = nullptr;                                      // thread audio
     double pvPos = 0;

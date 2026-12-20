@@ -9,13 +9,26 @@ class Chopper : public Live
 {
 public:
     Chopper (SpinProcessor& p, std::function<const spin::SpokeProject&()> project)
-        : proc (p), prj (std::move (project)), loadB ("WAV...", col::text), playB ("PLAY", col::cue), fitB ("FIT", col::dim)
+        : proc (p), prj (std::move (project)), loadB ("WAV...", col::text), playB ("PLAY", col::cue), fitB ("FIT", col::dim),
+          cutB ("CUT TO PAD", col::cue), autoB ("AUTO-CUT", col::text), vocB ("- VOCALS", col::deckB), instB ("- INSTR.", col::deckB), lowB ("- LOW", col::deckB)
     {
-        for (auto* b : { &loadB, &playB, &fitB }) { addAndMakeVisible (b); b->setCompact (true); }
+        for (auto* b : buttons()) { addAndMakeVisible (b); b->setCompact (true); }
         loadB.onDown = [this] { chooseFile(); };
         playB.onDown = [this] { playSelection(); };
         fitB.onDown = [this] { v0 = 0; v1 = lenSec; repaint(); };
+        cutB.onDown = [this] { if (hasSelection() && onCut) onCut (file, s0, s1, stems); };
+        autoB.onDown = [this] { autoOn = ! autoOn; if (autoOn) onsets = spin::autoCutOnsets (peaks, hopSec); repaint(); };
+        autoB.isLit = [this] { return autoOn; };
+        // separation grossiere : on coupe la voix, les instruments ou les basses (ecoute + pads coupes)
+        auto stemPad = [this] (Pad& b, int bit)
+        {
+            b.onDown = [this, bit] { stems ^= bit; proc.previewStems = stems; };
+            b.isLit = [this, bit] { return (stems & bit) != 0; };
+        };
+        stemPad (vocB, 1); stemPad (instB, 2); stemPad (lowB, 4);
     }
+
+    std::function<void (const juce::File&, double, double, int)> onCut;      // selection -> pad
 
     juce::File source() const { return file; }
     bool hasSelection() const { return s1 > s0 + 0.005; }
@@ -26,7 +39,7 @@ public:
     {
         if (! f.existsAsFile()) return;
         proc.chopSource = f;
-        file = f; peaks.clear(); lenSec = 0; s0 = s1 = 0; loading = true;
+        file = f; peaks.clear(); onsets.clear(); lenSec = 0; s0 = s1 = 0; loading = true;
         auto job = std::make_shared<Job>();
         pending = job;
         auto* fm = &proc.audioFormats();
@@ -57,12 +70,13 @@ public:
 
     void tick()
     {
-        for (auto* b : { &loadB, &playB, &fitB }) b->tick();
+        for (auto* b : buttons()) b->tick();
         if (proc.chopSource != file && proc.chopSource.existsAsFile()) load (proc.chopSource);   // projet rouvert
         if (pending != nullptr && pending->done.load())
         {
             peaks = std::move (pending->peaks); lenSec = pending->len; hopSec = pending->hop;
             pending = nullptr; loading = false; v0 = 0; v1 = lenSec;
+            if (autoOn) onsets = spin::autoCutOnsets (peaks, hopSec);
             repaint();
         }
         const double ph = proc.isPreviewing() && proc.previewFile() == file ? proc.previewPosSec.load() : -1.0;
@@ -76,9 +90,15 @@ public:
         auto b = getLocalBounds();
         auto head = b.removeFromTop (22);
         titleArea = head.removeFromLeft (70);
-        loadB.setBounds (head.removeFromLeft (64).reduced (2, 1));
-        playB.setBounds (head.removeFromLeft (56).reduced (2, 1));
-        fitB.setBounds (head.removeFromLeft (44).reduced (2, 1));
+        loadB.setBounds (head.removeFromLeft (62).reduced (2, 1));
+        playB.setBounds (head.removeFromLeft (52).reduced (2, 1));
+        fitB.setBounds (head.removeFromLeft (42).reduced (2, 1));
+        cutB.setBounds (head.removeFromLeft (88).reduced (2, 1));
+        autoB.setBounds (head.removeFromLeft (76).reduced (2, 1));
+        head.removeFromLeft (6);
+        vocB.setBounds (head.removeFromLeft (74).reduced (2, 1));
+        instB.setBounds (head.removeFromLeft (70).reduced (2, 1));
+        lowB.setBounds (head.removeFromLeft (58).reduced (2, 1));
         infoArea = head.reduced (8, 0);
         b.removeFromTop (3);
         wave = b;
@@ -94,7 +114,7 @@ public:
         g.setFont (fnt (11.0f));
         g.setColour (col::dim);
         juce::String info;
-        if (file == juce::File()) info = "Load a full WAV (WAV... or drop a file / a library track here), select a part with the mouse, then drag it onto a spoke";
+        if (file == juce::File()) info = "Load a long track (WAV... or drop it here), drag over the wave, CUT TO PAD (or drag it onto a spoke)";
         else if (loading) info = file.getFileName() + "  -  reading...";
         else
         {
@@ -124,6 +144,15 @@ public:
         for (int x = W - 1; x >= 0; --x) p.lineTo (r.getX() + x, cy + col[(size_t) x] * hh);
         p.closeSubPath();
         g.setColour (juce::Colour (0xff8fa3b8)); g.fillPath (p);
+        if (autoOn)                                            // decoupe automatique : un repere par attaque
+        {
+            g.setColour (col::cue.withAlpha (0.8f));
+            for (double o : onsets)
+            {
+                const float x = xOf (o);
+                if (x >= r.getX() && x <= r.getRight()) g.fillRect (x, r.getY(), 1.0f, r.getHeight());
+            }
+        }
 
         // chops deja poses sur le vinyle : bandes de couleur avec leur place (R1 3, T2 5...)
         const auto& pr = prj();
@@ -184,15 +213,32 @@ public:
                     if (auto* dc = juce::DragAndDropContainer::findParentDragContainerFor (this))
                     {
                         mode = None;
-                        dc->startDragging ("chop:" + juce::String (s0, 5) + "|" + juce::String (s1, 5), this);
+                        dc->startDragging ("chop:" + juce::String (s0, 5) + "|" + juce::String (s1, 5) + "|" + juce::String (stems), this);
                     }
                 return;
             default: return;
         }
         repaint();
     }
-    void mouseUp (const juce::MouseEvent&) override
+    void mouseUp (const juce::MouseEvent& e) override
     {
+        if (mode == Select && autoOn && e.getDistanceFromDragStart() < 3 && ! onsets.empty())     // clic sur un morceau trouve par AUTO-CUT
+        {
+            const double t = tOf ((float) e.x);
+            auto it = std::upper_bound (onsets.begin(), onsets.end(), t);
+            if (it != onsets.begin())
+            {
+                s0 = *(it - 1);
+                s1 = it != onsets.end() ? *it : lenSec;
+                // fin du son : quand il retombe (sous 4 % de sa crete) avant le morceau suivant
+                const int a = (int) (s0 / hopSec), b = juce::jmin ((int) peaks.size(), (int) (s1 / hopSec));
+                float pk = 0; for (int i = a; i < b; ++i) pk = juce::jmax (pk, peaks[(size_t) i]);
+                int end = b;
+                for (int i = a + (int) (0.03 / hopSec); i < b; ++i) if (peaks[(size_t) i] < pk * 0.04f) { end = i; break; }
+                s1 = juce::jmax (s0 + 0.02, end * hopSec);
+                repaint();
+            }
+        }
         if ((mode == Select || mode == EdgeA || mode == EdgeB || mode == Grab) && hasSelection()) playSelection();
         mode = None;
     }
@@ -229,6 +275,7 @@ public:
 
     void playSelection()
     {
+        proc.previewStems = stems;
         if (file.existsAsFile() && hasSelection()) proc.previewRegion (file, s0, s1);
     }
 
@@ -236,7 +283,11 @@ private:
     struct Job { std::vector<float> peaks; double len = 0, hop = 0.01; std::atomic<bool> done { false }; };
     SpinProcessor& proc;
     std::function<const spin::SpokeProject&()> prj;
-    Pad loadB, playB, fitB;
+    Pad loadB, playB, fitB, cutB, autoB, vocB, instB, lowB;
+    std::vector<Pad*> buttons() { return { &loadB, &playB, &fitB, &cutB, &autoB, &vocB, &instB, &lowB }; }
+    std::vector<double> onsets;
+    bool autoOn = false;
+    int stems = 0;
     juce::Rectangle<int> titleArea, infoArea, wave;
     juce::File file;
     std::vector<float> peaks;
@@ -258,6 +309,167 @@ private:
     }
 };
 
+// pads : les sons coupes (ou entiers) de la banque A, B, C ou D, a glisser sur un rayon ; gardes avec le projet
+class PadBoard : public Live
+{
+public:
+    PadBoard (SpinProcessor& p, std::function<spin::SpokeProject&()> project)
+        : proc (p), prj (std::move (project)), pullB ("PULL ALL ONTO THE DIAL", col::cue)
+    {
+        addAndMakeVisible (pullB); pullB.setCompact (true);
+        pullB.onDown = [this] { if (onPull) onPull (bank); };
+    }
+    std::function<void (int)> onPull;
+    std::function<void()> onChange;
+    int bank = 0;
+
+    void addPad (const spin::SpokePad& pd) { prj().pads[bank].push_back (pd); sel = (int) prj().pads[bank].size() - 1; ensureVisible(); repaint(); }
+
+    void tick()
+    {
+        pullB.tick();
+        const int v = (int) prj().pads[bank].size() * 31 + (int) prj().slots.size();
+        if (v != shown) { shown = v; repaint(); }
+    }
+    void resized() override
+    {
+        auto b = getLocalBounds();
+        auto head = b.removeFromTop (22);
+        titleArea = head.removeFromLeft (46);
+        for (int i = 0; i < spin::kPadBanks; ++i) tabs[i] = head.removeFromLeft (26).reduced (2, 2);
+        pullB.setBounds (b.removeFromBottom (24).reduced (0, 1));
+        b.removeFromBottom (4); b.removeFromTop (3);
+        list = b;
+    }
+    void paint (juce::Graphics& g) override
+    {
+        painted();
+        g.setColour (col::text); g.setFont (fnt (12.0f, true));
+        g.drawText ("PADS", titleArea, juce::Justification::centredLeft);
+        for (int i = 0; i < spin::kPadBanks; ++i)
+        {
+            const bool on = i == bank;
+            g.setColour (on ? col::cue : col::padBottom); g.fillRoundedRectangle (tabs[i].toFloat(), 3.0f);
+            g.setColour (on ? juce::Colours::black : col::dim); g.setFont (fnt (11.0f, true));
+            g.drawText (juce::String::charToString ((juce::juce_wchar) ('A' + i)) + (prj().pads[i].empty() ? "" : ""), tabs[i], juce::Justification::centred);
+        }
+        g.setColour (juce::Colour (0xff15171a)); g.fillRoundedRectangle (list.toFloat(), 4.0f);
+        g.setColour (col::line); g.drawRoundedRectangle (list.toFloat().reduced (0.5f), 4.0f, 1.0f);
+        const auto& pads = prj().pads[bank];
+        if (pads.empty())
+        {
+            g.setColour (col::dim); g.setFont (fnt (11.0f));
+            g.drawFittedText ("CUT TO PAD in CHOP, or drop sounds here.\nThen drag a pad onto a spoke, or PULL ALL.", list.reduced (8), juce::Justification::centred, 4);
+            return;
+        }
+        juce::Graphics::ScopedSaveState ss (g);
+        g.reduceClipRegion (list.reduced (1));
+        for (int i = top; i < (int) pads.size(); ++i)
+        {
+            auto r = rowRect (i);
+            if (r.getY() > list.getBottom()) break;
+            const auto& pd = pads[(size_t) i];
+            if (i == sel) { g.setColour (col::cue.withAlpha (0.25f)); g.fillRect (r); }
+            else if (i == hover) { g.setColour (juce::Colours::white.withAlpha (0.06f)); g.fillRect (r); }
+            const bool used = isUsed (pd);
+            g.setColour (used ? col::cue : col::dim.withAlpha (0.5f));
+            g.fillEllipse ((float) r.getX() + 6, r.getCentreY() - 3.0f, 6, 6);
+            g.setColour (col::text); g.setFont (fnt (11.5f, i == sel));
+            g.drawText (pd.label, r.withTrimmedLeft (18).withTrimmedRight (52), juce::Justification::centredLeft, true);
+            g.setColour (col::dim); g.setFont (fnt (11.0f));
+            const double len = pd.endSec > pd.startSec ? pd.endSec - pd.startSec : lengthOf (pd.path);
+            g.drawText (juce::String (len, 3) + (pd.stems ? " *" : ""), r.withTrimmedRight (6), juce::Justification::centredRight);
+        }
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override { const int h = rowAt (e.getPosition()); if (h != hover) { hover = h; repaint (list); } }
+    void mouseExit (const juce::MouseEvent&) override { hover = -1; repaint (list); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        for (int i = 0; i < spin::kPadBanks; ++i)
+            if (tabs[i].contains (e.getPosition())) { bank = i; sel = -1; top = 0; repaint(); return; }
+        const int i = rowAt (e.getPosition());
+        if (i < 0) return;
+        sel = i; repaint();
+        if (e.mods.isPopupMenu()) { padMenu (i); return; }
+        const auto& pd = prj().pads[bank][(size_t) i];               // ecoute du pad
+        proc.previewStems = pd.stems;
+        if (pd.endSec > pd.startSec) proc.previewRegion (juce::File (pd.path), pd.startSec, pd.endSec);
+        else proc.startPreview (juce::File (pd.path));
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (sel < 0 || e.getDistanceFromDragStart() < 5) return;
+        if (auto* dc = juce::DragAndDropContainer::findParentDragContainerFor (this))
+            if (! dc->isDragAndDropActive()) dc->startDragging ("pad:" + juce::String (bank) + ":" + juce::String (sel), this);
+    }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+    {
+        top = juce::jlimit (0, juce::jmax (0, (int) prj().pads[bank].size() - visibleRows()), top - (int) std::round (w.deltaY * 6.0f));
+        repaint();
+    }
+    bool deleteSelected()
+    {
+        auto& pads = prj().pads[bank];
+        if (sel < 0 || sel >= (int) pads.size()) return false;
+        pads.erase (pads.begin() + sel); sel = juce::jmin (sel, (int) pads.size() - 1); repaint();
+        return true;
+    }
+
+private:
+    SpinProcessor& proc;
+    std::function<spin::SpokeProject&()> prj;
+    Pad pullB;
+    juce::Rectangle<int> titleArea, tabs[spin::kPadBanks], list;
+    int sel = -1, hover = -1, top = 0, shown = -1;
+    std::map<juce::String, double> lengths;
+    static constexpr int kRow = 20;
+
+    juce::Rectangle<int> rowRect (int i) const { return { list.getX() + 1, list.getY() + 2 + (i - top) * kRow, list.getWidth() - 2, kRow }; }
+    int visibleRows() const { return juce::jmax (1, (list.getHeight() - 4) / kRow); }
+    int rowAt (juce::Point<int> p) const
+    {
+        if (! list.contains (p)) return -1;
+        const int i = top + (p.y - list.getY() - 2) / kRow;
+        return i >= 0 && i < (int) prj().pads[bank].size() ? i : -1;
+    }
+    void ensureVisible() { if (sel >= top + visibleRows()) top = sel - visibleRows() + 1; if (sel < top) top = juce::jmax (0, sel); }
+    bool isUsed (const spin::SpokePad& pd) const
+    {
+        for (auto& s : prj().slots) if (s.path == pd.path && std::abs (s.startSec - pd.startSec) < 1e-4 && std::abs (s.endSec - pd.endSec) < 1e-4) return true;
+        return false;
+    }
+    double lengthOf (const juce::String& path)
+    {
+        auto it = lengths.find (path);
+        if (it != lengths.end()) return it->second;
+        double l = 0;
+        if (std::unique_ptr<juce::AudioFormatReader> r { proc.audioFormats().createReaderFor (juce::File (path)) })
+            if (r->sampleRate > 0) l = r->lengthInSamples / r->sampleRate;
+        return lengths[path] = l;
+    }
+    void padMenu (int i)
+    {
+        juce::PopupMenu m;
+        m.addSectionHeader (prj().pads[bank][(size_t) i].label);
+        for (int b = 0; b < spin::kPadBanks; ++b)
+            if (b != bank) m.addItem (10 + b, juce::String ("Move to bank ") + juce::String::charToString ((juce::juce_wchar) ('A' + b)));
+        m.addSeparator();
+        m.addItem (1, "Delete pad");
+        m.addItem (2, "Clear bank");
+        m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, i] (int r)
+        {
+            auto& pads = prj().pads[bank];
+            if (i >= (int) pads.size()) return;
+            if (r == 1) { pads.erase (pads.begin() + i); sel = -1; }
+            else if (r == 2) { pads.clear(); sel = -1; top = 0; }
+            else if (r >= 10 && r < 10 + spin::kPadBanks) { prj().pads[r - 10].push_back (pads[(size_t) i]); pads.erase (pads.begin() + i); sel = -1; }
+            repaint();
+            if (onChange) onChange();
+        });
+    }
+};
+
 class SpokesPanel : public Live, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget
 {
 public:
@@ -269,9 +481,22 @@ public:
           offDn ("-", col::dim), offUp ("+", col::dim), master ("MASTER OFF", col::text), trim ("TRIM", col::text),
           build ("BUILD & LOAD", col::cue), exportB ("EXPORT WAV + MAP", col::text), clearB ("CLEAR", col::dim),
           openB ("OPEN", col::text), saveB ("SAVE", col::text),
-          chopper (p, [this] () -> const spin::SpokeProject& { return prj(); })
+          chopper (p, [this] () -> const spin::SpokeProject& { return prj(); }),
+          padBoard (p, [this] () -> spin::SpokeProject& { return prj(); })
     {
         addAndMakeVisible (chopper);
+        addAndMakeVisible (padBoard);
+        chopper.onCut = [this] (const juce::File& f, double s0, double s1, int st)
+        {
+            spin::SpokePad pd;
+            pd.path = f.getFullPathName(); pd.startSec = s0; pd.endSec = s1; pd.stems = st;
+            pd.label = f.getFileNameWithoutExtension().substring (0, 12) + " " + spin::formatTime (s0, true);
+            padBoard.addPad (pd);
+            exportMsg = "Pad added to bank " + juce::String::charToString ((juce::juce_wchar) ('A' + padBoard.bank)) + " : " + pd.label;
+            repaint();
+        };
+        padBoard.onPull = [this] (int bk) { pullAll (bk); };
+        padBoard.onChange = [this] { repaint(); };
         openB.onDown = [this] { openVinyl(); };
         saveB.onDown = [this] { saveVinyl(); };
         for (auto* c : pads()) addAndMakeVisible (c);
@@ -304,6 +529,7 @@ public:
     {
         for (auto* c : pads()) c->tick();
         chopper.tick();
+        padBoard.tick();
         static const char* M[4] = { "MASTER OFF", "MASTER -18", "MASTER -14", "MASTER -10" };
         master.setText (M[juce::jlimit (0, 3, prj().master)]);
         const auto st = proc.deckStatus (deckIdx()) + "|" + proc.spokeReport (deckIdx()) + "|" + juce::String ((int) proc.isSpokeTrack (deckIdx()));
@@ -332,7 +558,8 @@ public:
         g.setColour (col::text); g.setFont (fnt (17.0f, true));
         g.drawText ("SPOKES", titleArea, juce::Justification::centredLeft);
         g.setColour (col::dim); g.setFont (fnt (11.0f));
-        g.drawText ("turntablism made simple  |  1 turn = 1.8 s at 33 1/3", titleArea.withTrimmedLeft (78), juce::Justification::centredLeft);
+        g.drawText (juce::String (p.spokes) + " spokes  =  " + juce::String (360 / p.spokes) + juce::String (juce::CharPointer_UTF8 ("\xc2\xb0")) + " / "
+                    + juce::String ((int) std::lround (1800.0 / p.spokes)) + " ms per stroke", titleArea.withTrimmedLeft (78), juce::Justification::centredLeft);
 
         auto value = [&] (juce::Rectangle<int> r, const juce::String& name, const juce::String& v)
         {
@@ -490,8 +717,11 @@ public:
         b.removeFromBottom (6);
         b.removeFromTop (8);
 
-        const int d = juce::jmin (b.getHeight(), 260);
-        dialArea = b.removeFromRight (d).withSizeKeepingCentre (d, d);
+        auto right = b.removeFromRight (270);                // a droite : apercu du disque puis pads
+        const int d = juce::jmin (right.getWidth(), right.getHeight() / 2);
+        dialArea = right.removeFromTop (d).withSizeKeepingCentre (d, d);
+        right.removeFromTop (6);
+        padBoard.setBounds (right);
         b.removeFromRight (12);
         chopper.setBounds (b.removeFromBottom (juce::jmin (100, b.getHeight() / 3)));
         b.removeFromBottom (8);
@@ -509,6 +739,16 @@ public:
     {
         dragOver = false;
         if (chopper.getBounds().contains (x, y)) { chopper.load (juce::File (files[0])); return; }   // fichier complet a decouper
+        if (padBoard.getBounds().contains (x, y))                                                          // sons entiers -> pads
+        {
+            for (auto& f : files)
+                if (juce::File (f).existsAsFile())
+                {
+                    spin::SpokePad pd; pd.path = f; pd.label = juce::File (f).getFileNameWithoutExtension().substring (0, 18);
+                    padBoard.addPad (pd);
+                }
+            return;
+        }
         if (files.size() == 1 && files[0].endsWithIgnoreCase (".spokes")) { openVinylFile (juce::File (files[0])); return; }
         int l, k;
         if (! cellAt ({ x, y }, l, k)) return;
@@ -526,7 +766,11 @@ public:
         }
         placeFrom (l, k, audio);
     }
-    bool isInterestedInDragSource (const SourceDetails& d) override { return d.description.toString().startsWith ("lib:") || d.description.toString().startsWith ("chop:"); }
+    bool isInterestedInDragSource (const SourceDetails& d) override
+    {
+        const auto t = d.description.toString();
+        return t.startsWith ("lib:") || t.startsWith ("chop:") || t.startsWith ("pad:");
+    }
     void itemDragMove (const SourceDetails& d) override { dragOver = true; hoverAt (d.localPosition.toInt()); }
     void itemDragExit (const SourceDetails&) override { dragOver = false; hoverLane = hoverSpoke = -1; repaint(); }
     void itemDropped (const SourceDetails& d) override
@@ -539,16 +783,37 @@ public:
             if (row >= 0 && row < (int) proc.visible.size()) chopper.load (proc.library[(size_t) proc.visible[(size_t) row]].file);
             return;
         }
+        if (desc.startsWith ("lib:") && padBoard.getBounds().contains (d.localPosition.toInt()))       // morceau de la bibliotheque -> pad
+        {
+            const int row = desc.fromFirstOccurrenceOf ("lib:", false, false).getIntValue();
+            if (row >= 0 && row < (int) proc.visible.size())
+            {
+                const auto f = proc.library[(size_t) proc.visible[(size_t) row]].file;
+                spin::SpokePad pd; pd.path = f.getFullPathName(); pd.label = f.getFileNameWithoutExtension().substring (0, 18);
+                padBoard.addPad (pd);
+            }
+            return;
+        }
         int l, k;
         if (! cellAt (d.localPosition.toInt(), l, k)) return;
         if (desc.startsWith ("chop:"))                      // chop pose sur la ligne et la case choisies
         {
-            const auto r = desc.fromFirstOccurrenceOf ("chop:", false, false);
-            const double s0 = r.upToFirstOccurrenceOf ("|", false, false).getDoubleValue(), s1 = r.fromFirstOccurrenceOf ("|", false, false).getDoubleValue();
+            const auto r = juce::StringArray::fromTokens (desc.fromFirstOccurrenceOf ("chop:", false, false), "|", "");
+            const double s0 = r[0].getDoubleValue(), s1 = r[1].getDoubleValue();
             const auto f = chopper.source();
-            prj().setChop (l, k, f.getFullPathName(), s0, s1, f.getFileNameWithoutExtension().substring (0, 10) + " " + spin::formatTime (s0, true));
+            spin::SpokePad pd;
+            pd.path = f.getFullPathName(); pd.startSec = s0; pd.endSec = s1; pd.stems = r[2].getIntValue();
+            pd.label = f.getFileNameWithoutExtension().substring (0, 12) + " " + spin::formatTime (s0, true);
+            prj().placePad (l, k, pd);
             selLane = l; selSpoke = k;
             edited();
+            return;
+        }
+        if (desc.startsWith ("pad:"))                       // pad pose sur la ligne et la case choisies
+        {
+            const auto r = juce::StringArray::fromTokens (desc.fromFirstOccurrenceOf ("pad:", false, false), ":", "");
+            const int bk = juce::jlimit (0, spin::kPadBanks - 1, r[0].getIntValue()), i = r[1].getIntValue();
+            if (i >= 0 && i < (int) prj().pads[bk].size()) { prj().placePad (l, k, prj().pads[bk][(size_t) i]); selLane = l; selSpoke = k; edited(); }
             return;
         }
         const int row = d.description.toString().fromFirstOccurrenceOf ("lib:", false, false).getIntValue();
@@ -606,6 +871,20 @@ private:
     SpinProcessor& proc;
     Pad deckA, deckB, absB, relB, spkDn, spkUp, lanDn, lanUp, offDn, offUp, master, trim, build, exportB, clearB, openB, saveB;
     Chopper chopper;
+    PadBoard padBoard;
+
+    // PULL ALL : les pads de la banque sur les rayons libres, dans l'ordre (anneau 1 rayon 1, puis la suite)
+    void pullAll (int bk)
+    {
+        auto& p = prj();
+        int placed = 0, i = 0;
+        const auto& list = p.pads[bk];
+        for (int l = 0; l < p.lanes && i < (int) list.size(); ++l)
+            for (int k = 0; k < p.spokes && i < (int) list.size(); ++k)
+                if (p.find (l, k) == nullptr) { p.placePad (l, k, list[(size_t) i++]); ++placed; }
+        exportMsg = juce::String (placed) + " pads on the dial" + (i < (int) list.size() ? "  |  " + juce::String ((int) list.size() - i) + " left: add rings / turns or spokes" : juce::String());
+        edited();
+    }
     juce::Rectangle<int> titleArea, spkVal, lanVal, offVal, gridArea, dialArea, statusArea;
     float cellW = 10, cellH = 10;
     int selLane = -1, selSpoke = -1, hoverLane = -1, hoverSpoke = -1, shownLane = -2, shownDeck = -1;

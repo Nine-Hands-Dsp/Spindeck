@@ -1,5 +1,12 @@
 # Spindeck - historique des modifications
 
+## 1.2.1 (20 déc. 2026)
+- SPOKES : le fader de pitch n'a plus d'effet sur une piste SPOKES (on compte une distance sur le disque, pas un temps), comme dans SpokeBank.
+- Formes d'onde des sons sur le vinyle, dans l'aperçu et sur la carte : l'onde part du bord intérieur du sillon et monte vers l'extérieur, chaque son a son secteur teinté et cerclé (style SpokeBank) ; la carte .png est maintenant sur fond papier clair pour l'impression.
+- Panneau SPOKES : nombre de rayons affiché avec l'angle et la durée par coup (ex. 12 rayons = 30° / 150 ms ; de 2 rayons = 180° / 900 ms à 24 rayons = 15° / 75 ms).
+- CHOP : bouton CUT TO PAD (la sélection devient un pad), AUTO-CUT (repère les attaques du morceau ; un clic sur un morceau le sélectionne de son attaque à sa fin et le joue), séparation grossière - VOCALS / - INSTR. / - LOW (coupe la voix, les instruments ou les basses à l'écoute et dans les pads coupés ; approximation, pas une vraie séparation de pistes).
+- PADS : 4 banques A, B, C, D sous l'aperçu du disque, gardées avec le projet et dans les fichiers .spokes ; un clic écoute le pad, on le glisse sur une ligne et une case, PULL ALL ONTO THE DIAL pose tous les pads de la banque sur les rayons libres dans l'ordre ; on peut aussi y déposer des sons entiers (Explorateur ou bibliothèque) ; clic droit : changer de banque, supprimer, vider la banque.
+
 ## 1.2.0 (20 déc. 2026)
 - SPOKES (option, bouton SPOKES du mixer à côté de MIX / LIBRARY) : outils de scratch et routines de battle sur le principe de SpokeBank. Un tour de disque (33 1/3 tr/min = 1,8 s) est coupé en rayons égaux (2 à 24) ; chaque son posé sur un rayon démarre pile dessus, un son long couvre plusieurs rayons.
 - SPOKES ABS (scratch tool) : 1 à 15 anneaux façon disque skipless ; chaque anneau rejoue un seul tour en boucle (sillon fermé), un son est toujours au même endroit du disque, la lecture et le scratch ne sortent jamais de l'anneau. RING - / RING + (boutons PITCH - / + de l'écran et de la Discover DJ) passent à l'anneau voisin au même angle.

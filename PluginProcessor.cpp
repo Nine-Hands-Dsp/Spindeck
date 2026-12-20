@@ -244,6 +244,7 @@ bool SpinProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 void SpinProcessor::prepareToPlay (double sr, int block)
 {
     hostRate = sr;
+    pvStems.prepare (sr);
     juce::dsp::ProcessSpec spec { sr, (juce::uint32) juce::jmax (1, block), 2 };
     for (auto& d : deck)
     {
@@ -559,7 +560,8 @@ void SpinProcessor::renderDecks (float* outL, float* outR, int start, int n)
         }
 
         const double ratio = d.t->sampleRate / hostRate;
-        const float rate = 1.0f + paramValue (deckParam (pPitchA, di)) * kRanges[juce::jlimit (0, 3, (int) paramValue (deckParam (pRangeA, di)))];
+        // SPOKES : le fader de pitch n'a pas d'effet (on compte une distance sur le disque, pas un temps)
+        const float rate = d.t->spokeMode > 0 ? 1.0f : 1.0f + paramValue (deckParam (pPitchA, di)) * kRanges[juce::jlimit (0, 3, (int) paramValue (deckParam (pRangeA, di)))];
         const double accel = ratio / (0.06 * hostRate);           // demarrage du moteur ~60 ms
         const double brake = ratio / (0.20 * hostRate);           // freinage ~200 ms (plus long s'il faut ralentir de plus haut)
         const double w = 2.0 * juce::MathConstants<double>::pi * 18.0 / hostRate;   // ressort du scratch
@@ -1174,6 +1176,7 @@ void SpinProcessor::renderPreview (juce::AudioBuffer<float>& buffer, int n)
     if (! pvPlaying && pvGain < 1e-4f) { pvGain = 0; previewPlaying = false; previewLevel = 0; return; }
 
     const double ratio = pv->sampleRate / hostRate;
+    const int stemMask = previewStems.load (std::memory_order_relaxed);
     float peak = 0;
     int done = 0;
     while (done < n)
@@ -1197,6 +1200,7 @@ void SpinProcessor::renderPreview (juce::AudioBuffer<float>& buffer, int n)
                 l = sl[k] + (sl[k + 1] - sl[k]) * t;
                 r = sr[k] + (sr[k + 1] - sr[k]) * t;
             }
+            pvStems.process (l, r, stemMask);                    // CHOP : voix / instruments / basses coupes a l'ecoute
             pvGain += (target - pvGain) * 0.002f;                 // fondu ~10 ms (marche, arret, volume)
             pvFade = std::min (1.0f, pvFade + 1.0f / 256.0f);     // entree sans clic apres un saut
             const float g = pvGain * pvFade;
