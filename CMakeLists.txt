@@ -6,7 +6,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
 endif()
 
-project(Spindeck VERSION 1.2.6)
+project(Spindeck VERSION 1.2.7)
 
 # JUCE 8.0.15 :
 #  1) dossier indique avec -DJUCE_DIR=...            (copie locale)
@@ -39,7 +39,7 @@ endif()
 
 # instrument : la piste Reaper doit etre armee avec le monitoring, entree MIDI = ION Discover DJ
 juce_add_plugin(Spindeck
-  COMPANY_NAME "NINE HANDS | DSP"
+  COMPANY_NAME "Nine Hands DSP"
   PLUGIN_MANUFACTURER_CODE Wiga
   PLUGIN_CODE WgSd
   FORMATS ${SPIN_FORMATS}
