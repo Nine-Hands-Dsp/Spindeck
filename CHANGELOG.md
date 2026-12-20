@@ -1,5 +1,8 @@
 # Spindeck - historique des modifications
 
+## 1.2.6 (20 déc. 2026)
+- Application autonome : elle s'ouvre toujours dans une fenêtre Windows normale, avec sa barre de titre (Réduire / Agrandir / Fermer). Un ancien réglage plein écran (de l'époque du bouton FULL) la rouvrait en plein écran sans barre de titre, sans moyen d'en sortir : il est ignoré. Dans le DAW, le plein écran FULL est toujours rouvert comme avant.
+
 ## 1.2.5 (20 déc. 2026)
 - Bibliothèque de l'éditeur du disque : + FOLDER (ou un dossier glissé dessus) ajoute un ou plusieurs dossiers de samples (sous-dossiers compris, WAV / AIFF / MP3 / FLAC / OGG), affichés en groupes repliables au-dessus de la bibliothèque musicale ; clic droit sur un dossier : replier, rescanner, afficher, retirer. Les dossiers sont gardés sur l'ordinateur.
 - Couleur des sons : clic droit sur un pad ou sur un son posé (éditeur du disque, panneau SPOKES) > Colour : 8 couleurs, couleur libre (nuancier) ou automatique. La couleur d'un pad suit sur les sons posés depuis ce pad, et se voit sur le vinyle de la platine, dans l'éditeur du disque, dans CHOP et dans la liste des pads.
