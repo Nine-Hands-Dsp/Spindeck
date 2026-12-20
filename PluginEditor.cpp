@@ -3837,7 +3837,10 @@ SpinEditor::SpinEditor (SpinProcessor& p) : juce::AudioProcessorEditor (&p), pro
     addAndMakeVisible (*content);
     setResizable (true, true);
     normalLimits();                                            // proportions fixes dans l'hote, fenetre libre en application autonome
-    if (proc.uiFullScreen) openTicks = 6;                      // plein ecran rouvert une fois la fenetre affichee
+    // plein ecran rouvert une fois la fenetre affichee (dans le DAW seulement) ; l'application autonome s'ouvre toujours
+    // dans une fenetre Windows normale (Reduire / Agrandir / Fermer), meme si un ancien reglage avait garde le plein ecran
+    if (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone) proc.uiFullScreen = false;
+    else if (proc.uiFullScreen) openTicks = 6;
     const int saved = juce::jlimit (-1, 2, proc.uiScaleIdx);
     if (saved >= 0) setScaleIndex (saved);
     else            applyScaleIndex (WigaWindowSize::defaultIndex (SpinProcessor::settingsName(), numSizes));
