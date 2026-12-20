@@ -35,6 +35,7 @@ static void writeTestTrack (const juce::File& f, double bpm, double seconds, dou
 
 extern int gLayout;
 juce::Image spinRenderSpokeMap (const spin::Track& t, const juce::String& title);
+void spinOpenDialEditor (juce::Component* from, int deck);
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -441,6 +442,17 @@ int main (int argc, char** argv)
         for (int i = 0; i < 6; ++i) { run (2); mm->runDispatchLoopUntil (40); }
         snap ("spokes_panel_rel.png", ed->getLocalBounds(), 1.0f);
         proc->spokesToggle = false; proc->spokesDeck = 0;
+        {   // editeur du disque (double-clic sur la platine A)
+            juce::Component* leaf = ed.get();
+            while (leaf->getNumChildComponents() > 0) leaf = leaf->getChildComponent (0);
+            spinOpenDialEditor (leaf, 0);
+            for (int i = 0; i < 6; ++i) { run (2); mm->runDispatchLoopUntil (40); }
+            snap ("dial_editor.png", ed->getLocalBounds(), 1.0f);
+            spinOpenDialEditor (leaf, 1);
+            for (int i = 0; i < 6; ++i) { run (2); mm->runDispatchLoopUntil (40); }
+            snap ("dial_editor_rel.png", ed->getLocalBounds(), 1.0f);
+            if (auto* k = juce::Component::getCurrentlyFocusedComponent()) k->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+        }
         for (int i = 0; i < 4; ++i) { run (2); mm->runDispatchLoopUntil (40); }
 
         // projet sauvegarde puis rouvert : la piste SPOKES est reconstruite

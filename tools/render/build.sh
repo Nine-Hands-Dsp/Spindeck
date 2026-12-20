@@ -15,7 +15,7 @@ open(os.path.join(out,'BinaryData.h'),'w').write('\n'.join(h+['}'])+'\n')
 open(os.path.join(out,'BinaryData.cpp'),'w').write('\n'.join(c)+'\n')
 PY
 MODS="juce_core juce_events juce_data_structures juce_graphics juce_gui_basics juce_gui_extra juce_audio_basics juce_audio_formats juce_audio_processors juce_audio_processors_headless juce_dsp"
-DEFS="-DNDEBUG=1 -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DJucePlugin_Name=\"Spindeck\" -DJucePlugin_VersionString=\"1.2.2\" -DJUCE_STANDALONE_APPLICATION=0 \
+DEFS="-DNDEBUG=1 -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DJucePlugin_Name=\"Spindeck\" -DJucePlugin_VersionString=\"1.2.3\" -DJUCE_STANDALONE_APPLICATION=0 \
  -DJUCE_WEB_BROWSER=0 -DJUCE_USE_CURL=0 -DJUCE_USE_MP3AUDIOFORMAT=1 -DJUCE_MODAL_LOOPS_PERMITTED=1 \
  -DJUCE_USE_XRANDR=0 -DJUCE_USE_XINERAMA=0 -DJUCE_USE_XCURSOR=0 -DJUCE_USE_XSHM=0 -DJUCE_USE_XRENDER=0 \
  -DJUCE_PLUGINHOST_VST3=0 -DJUCE_PLUGINHOST_LADSPA=0 -DJUCE_PLUGINHOST_LV2=0 -DJUCE_PLUGINHOST_ARA=0 -DJUCE_DISPLAY_SPLASH_SCREEN=0"

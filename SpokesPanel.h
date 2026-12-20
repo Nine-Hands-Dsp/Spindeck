@@ -3,6 +3,45 @@
 // Spindeck - panneau SPOKES : construire un outil de scratch (ABS, disque skipless) ou une routine (REL) facon SpokeBank.
 // Inclus dans PluginEditor.cpp (utilise Pad, Live, col::, fnt(), spokesview).
 
+// enveloppe d'un son (crete par tranche de 2,5 ms depuis l'attaque) ; cache partage par le panneau et l'editeur du disque
+inline const std::vector<float>* spokeEnvelope (SpinProcessor& proc, const spin::SpokeSlot& sl, bool trim)
+{
+    static std::map<juce::String, std::vector<float>> envelopes;
+        const auto& path = sl.path;
+        const auto key = path + (trim ? "|t|" : "|n|") + juce::String (sl.startSec, 4) + "|" + juce::String (sl.endSec, 4);
+        auto it = envelopes.find (key);
+        if (it != envelopes.end()) return &it->second;
+        std::vector<float> e;
+        if (std::unique_ptr<juce::AudioFormatReader> r { proc.audioFormats().createReaderFor (juce::File (path)) })
+        {
+            if (r->sampleRate > 0 && r->lengthInSamples > 0)
+            {
+                const juce::int64 from = sl.isChop() ? (juce::int64) juce::jlimit<long long> (0, r->lengthInSamples - 1, (juce::int64) (sl.startSec * r->sampleRate)) : 0;
+                const juce::int64 to = sl.isChop() ? (juce::int64) juce::jlimit<long long> (from + 1, r->lengthInSamples, (juce::int64) (sl.endSec * r->sampleRate)) : r->lengthInSamples;
+                const int len = (int) std::min<juce::int64> (to - from, (juce::int64) (r->sampleRate * spin::kTurnSec * 4));
+                juce::AudioBuffer<float> b ((int) juce::jmin (2u, juce::jmax (1u, r->numChannels)), len);
+                r->read (&b, 0, len, from, true, b.getNumChannels() > 1);
+                int start = 0;
+                if (trim)
+                {
+                    const float thr = std::pow (10.0f, -48.0f / 20.0f);
+                    auto loud = [&] (int i) { for (int c = 0; c < b.getNumChannels(); ++c) if (std::abs (b.getSample (c, i)) >= thr) return true; return false; };
+                    while (start < len && ! loud (start)) ++start;
+                    if (start >= len) start = 0;
+                }
+                const double binLen = r->sampleRate * spin::kTurnSec / spokesview::kBins;
+                for (double f = start; f < len; f += binLen)
+                {
+                    float pk = 0;
+                    for (int c = 0; c < b.getNumChannels(); ++c)
+                        pk = juce::jmax (pk, b.getMagnitude (c, (int) f, juce::jmin ((int) binLen + 1, len - (int) f)));
+                    e.push_back (pk);
+                }
+            }
+        }
+        return &(envelopes[key] = std::move (e));
+    }
+
 // decoupeur : un fichier complet (break, acapella, disque entier), on choisit un morceau a la souris, on l'ecoute,
 // puis on le glisse sur l'anneau / le tour et le rayon voulus
 class Chopper : public Live
@@ -890,7 +929,6 @@ private:
     int selLane = -1, selSpoke = -1, hoverLane = -1, hoverSpoke = -1, shownLane = -2, shownDeck = -1;
     bool dragOver = false, movePending = false, moving = false, moveCopy = false;
     juce::String shownStatus;
-    std::map<juce::String, std::vector<float>> envelopes;
     spokesview::Map map;
     bool mapDirty = true;
     float playX = -1.0f;
@@ -986,42 +1024,7 @@ private:
     }
 
     // enveloppe d'un son : crete par tranche de 5 ms depuis l'attaque (silence de tete retire si TRIM)
-    const std::vector<float>* envelopeOf (const spin::SpokeSlot& sl)
-    {
-        const auto& path = sl.path;
-        const auto key = path + (prj().trimSilence ? "|t|" : "|n|") + juce::String (sl.startSec, 4) + "|" + juce::String (sl.endSec, 4);
-        auto it = envelopes.find (key);
-        if (it != envelopes.end()) return &it->second;
-        std::vector<float> e;
-        if (std::unique_ptr<juce::AudioFormatReader> r { proc.audioFormats().createReaderFor (juce::File (path)) })
-        {
-            if (r->sampleRate > 0 && r->lengthInSamples > 0)
-            {
-                const juce::int64 from = sl.isChop() ? (juce::int64) juce::jlimit<long long> (0, r->lengthInSamples - 1, (juce::int64) (sl.startSec * r->sampleRate)) : 0;
-                const juce::int64 to = sl.isChop() ? (juce::int64) juce::jlimit<long long> (from + 1, r->lengthInSamples, (juce::int64) (sl.endSec * r->sampleRate)) : r->lengthInSamples;
-                const int len = (int) std::min<juce::int64> (to - from, (juce::int64) (r->sampleRate * spin::kTurnSec * 4));
-                juce::AudioBuffer<float> b ((int) juce::jmin (2u, juce::jmax (1u, r->numChannels)), len);
-                r->read (&b, 0, len, from, true, b.getNumChannels() > 1);
-                int start = 0;
-                if (prj().trimSilence)
-                {
-                    const float thr = std::pow (10.0f, -48.0f / 20.0f);
-                    auto loud = [&] (int i) { for (int c = 0; c < b.getNumChannels(); ++c) if (std::abs (b.getSample (c, i)) >= thr) return true; return false; };
-                    while (start < len && ! loud (start)) ++start;
-                    if (start >= len) start = 0;
-                }
-                const double binLen = r->sampleRate * spin::kTurnSec / spokesview::kBins;
-                for (double f = start; f < len; f += binLen)
-                {
-                    float pk = 0;
-                    for (int c = 0; c < b.getNumChannels(); ++c)
-                        pk = juce::jmax (pk, b.getMagnitude (c, (int) f, juce::jmin ((int) binLen + 1, len - (int) f)));
-                    e.push_back (pk);
-                }
-            }
-        }
-        return &(envelopes[key] = std::move (e));
-    }
+    const std::vector<float>* envelopeOf (const spin::SpokeSlot& sl) { return spokeEnvelope (proc, sl, prj().trimSilence); }
 
     const spokesview::Map& currentMap()
     {
@@ -1120,4 +1123,481 @@ private:
     }
     juce::String exportMsg;
     juce::File lastVinyl;
+};
+
+//==============================================================================
+// editeur du disque (double-clic sur une platine) : comme l'onglet Arrange de SpokeBank.
+// A gauche les pads (banques A-D) ; au centre le disque avec ses anneaux (ou tours) et ses rayons : on y glisse les sons,
+// on les deplace d'un rayon / anneau a l'autre, on tire leur fin pour les allonger ou raccourcir (Maj = etirer),
+// Suppr ou clic droit pour les retirer ; a droite le son choisi. Chaque modification met a jour le vinyle de la platine.
+class DialEditor : public Live, public juce::DragAndDropTarget, public juce::FileDragAndDropTarget
+{
+public:
+    explicit DialEditor (SpinProcessor& p)
+        : proc (p), pads (p, [this] () -> spin::SpokeProject& { return prj(); }),
+          closeB ("CLOSE", col::text), absB ("ABS", col::text), relB ("REL", col::text),
+          spkDn ("-", col::dim), spkUp ("+", col::dim), lanDn ("-", col::dim), lanUp ("+", col::dim),
+          buildB ("BUILD & LOAD", col::cue), origB ("ORIGINAL LENGTH", col::text), stretchB ("STRETCH", col::text),
+          gainDn ("GAIN -", col::dim), gainUp ("GAIN +", col::dim), playB ("PLAY", col::cue), delB ("REMOVE", col::red)
+    {
+        setWantsKeyboardFocus (true);
+        addAndMakeVisible (pads);
+        for (auto* b : buttons()) { addAndMakeVisible (b); b->setCompact (true); }
+        pads.onPull = [this] (int bk)
+        {
+            auto& pr = prj();
+            int i = 0;
+            const auto& list = pr.pads[bk];
+            for (int l = 0; l < pr.lanes && i < (int) list.size(); ++l)
+                for (int k = 0; k < pr.spokes && i < (int) list.size(); ++k)
+                    if (pr.find (l, k) == nullptr) pr.placePad (l, k, list[(size_t) i++]);
+            edited();
+        };
+        pads.onChange = [this] { repaint(); };
+        closeB.onDown = [this] { close(); };
+        absB.onDown = [this] { setMode (0); };  absB.isLit = [this] { return prj().mode == 0; };
+        relB.onDown = [this] { setMode (1); };  relB.isLit = [this] { return prj().mode == 1; };
+        spkDn.onDown = [this] { static const int v[] = { 24, 16, 12, 8, 6, 4, 3, 2 }; for (int x : v) if (x < prj().spokes) { prj().spokes = x; break; } prj().dropOutside(); edited(); };
+        spkUp.onDown = [this] { static const int v[] = { 2, 3, 4, 6, 8, 12, 16, 24 }; for (int x : v) if (x > prj().spokes) { prj().spokes = x; break; } prj().dropOutside(); edited(); };
+        lanDn.onDown = [this] { prj().lanes = juce::jmax (1, prj().lanes - 1); prj().dropOutside(); edited(); };
+        lanUp.onDown = [this] { prj().lanes = juce::jmin (prj().mode == 0 ? spin::kMaxRings : spin::kMaxTurns, prj().lanes + 1); edited(); };
+        buildB.onDown = [this] { proc.buildSpokes (deck, proc.isSpokeTrack (deck)); };
+        origB.onDown = [this] { if (auto* s = selSlot()) { prj().setLength (s->lane, s->spoke, 0.0f, false); edited(); } };
+        stretchB.onDown = [this] { if (auto* s = selSlot()) { prj().setLength (s->lane, s->spoke, s->lengthSpokes > 0 ? s->lengthSpokes : spanOf (s->lane, s->spoke), ! s->stretch); edited(); } };
+        stretchB.isLit = [this] { auto* s = selSlot(); return s != nullptr && s->stretch; };
+        gainDn.onDown = [this] { if (auto* s = selSlot()) { prj().setGain (s->lane, s->spoke, s->gainDb - 1.0f); edited(); } };
+        gainUp.onDown = [this] { if (auto* s = selSlot()) { prj().setGain (s->lane, s->spoke, s->gainDb + 1.0f); edited(); } };
+        playB.onDown = [this] { if (auto* s = selSlot()) listen (*s); };
+        delB.onDown = [this] { removeSelected(); };
+    }
+
+    std::function<void()> onClose;
+    int deck = 0;
+
+    void open (int d)
+    {
+        deck = juce::jlimit (0, 1, d);
+        sel = { -1, -1 };
+        mapDirty = true;
+        setVisible (true);
+        toFront (true);
+        grabKeyboardFocus();
+        repaint();
+    }
+    void close() { setVisible (false); if (onClose) onClose(); }
+
+    void tick()
+    {
+        if (! isVisible()) return;
+        for (auto* b : buttons()) b->tick();
+        pads.tick();
+        const auto t = proc.track (deck);
+        const int sig = (t != nullptr ? t->id : -1) * 131 + (int) prj().slots.size() + proc.view[deck].lane.load() * 7;
+        if (sig != shownSig) { shownSig = sig; mapDirty = true; repaint(); }
+        // tete de lecture : l'angle du disque si la platine joue ce vinyle
+        float a = -1.0f;
+        if (t != nullptr && t->spokeMode > 0 && t->turnFrames > 0)
+            a = (float) (std::fmod (proc.view[deck].pos.load(), t->turnFrames) / t->turnFrames * juce::MathConstants<double>::twoPi);
+        if (std::abs (a - playA) > 0.003f) { playA = a; repaint (dialArea); }
+    }
+
+    void resized() override
+    {
+        auto b = getLocalBounds().reduced (14, 10);
+        auto top = b.removeFromTop (34);
+        titleArea = top.removeFromLeft (300);
+        closeB.setBounds (top.removeFromRight (90).reduced (2, 3));
+        top.removeFromRight (16);
+        buildB.setBounds (top.removeFromRight (130).reduced (2, 3));
+        top.removeFromRight (16);
+        absB.setBounds (top.removeFromLeft (54).reduced (2, 3));
+        relB.setBounds (top.removeFromLeft (54).reduced (2, 3));
+        top.removeFromLeft (14);
+        spkDn.setBounds (top.removeFromLeft (28).reduced (1, 5)); spkVal = top.removeFromLeft (110); spkUp.setBounds (top.removeFromLeft (28).reduced (1, 5));
+        top.removeFromLeft (10);
+        lanDn.setBounds (top.removeFromLeft (28).reduced (1, 5)); lanVal = top.removeFromLeft (80); lanUp.setBounds (top.removeFromLeft (28).reduced (1, 5));
+        b.removeFromTop (8);
+        pads.setBounds (b.removeFromLeft (270));
+        b.removeFromLeft (14);
+        auto right = b.removeFromRight (230);
+        b.removeFromRight (14);
+        inspector = right;
+        auto ib = right.reduced (10, 0);
+        ib.removeFromTop (130);
+        for (auto* p : { &playB, &origB, &stretchB }) { p->setBounds (ib.removeFromTop (30).reduced (0, 2)); ib.removeFromTop (4); }
+        auto g = ib.removeFromTop (30);
+        gainDn.setBounds (g.removeFromLeft (g.getWidth() / 2).reduced (0, 2).withTrimmedRight (2));
+        gainUp.setBounds (g.reduced (0, 2).withTrimmedLeft (2));
+        ib.removeFromTop (8);
+        delB.setBounds (ib.removeFromTop (30).reduced (0, 2));
+        hintArea = right.withTrimmedTop (ib.getY() - right.getY() + 10);
+        const int d = juce::jmin (b.getWidth(), b.getHeight());
+        dialArea = b.withSizeKeepingCentre (d, d);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        painted();
+        g.fillAll (col::bg);                                           // opaque : la fenetre entiere devient l'editeur
+        auto& p = prj();
+        g.setColour (col::text); g.setFont (fnt (20.0f, true));
+        g.drawText ("SPOKES  -  DECK " + juce::String (deck == 0 ? "A" : "B"), titleArea, juce::Justification::centredLeft);
+        auto val = [&] (juce::Rectangle<int> r, const juce::String& a, const juce::String& v)
+        {
+            g.setColour (col::dim); g.setFont (fnt (9.0f, true)); g.drawText (a, r.removeFromTop (13), juce::Justification::centred);
+            g.setColour (col::text); g.setFont (fnt (13.0f, true)); g.drawText (v, r, juce::Justification::centred);
+        };
+        val (spkVal, "SPOKES", juce::String (p.spokes) + "  " + juce::String (360 / p.spokes) + juce::String (juce::CharPointer_UTF8 ("\xc2\xb0")) + " / " + juce::String ((int) std::lround (1800.0 / p.spokes)) + " ms");
+        val (lanVal, p.mode == 0 ? "RINGS" : "TURNS", juce::String (p.lanes));
+
+        // disque
+        const auto& m = map();
+        const auto c = dialArea.toFloat().getCentre();
+        const float R = dialArea.getWidth() * 0.5f - 22.0f, rIn = R * 0.24f;
+        g.setColour (juce::Colour (0xff111316)); g.fillEllipse (c.x - R - 14, c.y - R - 14, 2 * R + 28, 2 * R + 28);
+        g.setColour (col::line); g.drawEllipse (c.x - R - 14, c.y - R - 14, 2 * R + 28, 2 * R + 28, 1.0f);
+        const int activeLane = proc.isSpokeTrack (deck) ? proc.view[deck].lane.load() : -1;
+        spokesview::Dial dial;
+        dial.build (m, c, R, rIn, 1.0f, false);
+        dial.paint (g, 0.0f, -1, m);
+        spokesview::drawSpokesAndNames (g, c, R, rIn, 0.0f, 1.0f, m, -1, false, true, 1.3f);
+        // anneau joue sur la platine
+        if (activeLane >= 0 && activeLane < m.lanes)
+        {
+            auto [r0, r1] = band (activeLane, R, rIn, m.lanes);
+            g.setColour (col::deck (deck).withAlpha (0.7f));
+            g.drawEllipse (c.x - r1, c.y - r1, 2 * r1, 2 * r1, 1.5f);
+            g.drawEllipse (c.x - r0, c.y - r0, 2 * r0, 2 * r0, 1.5f);
+            if (playA >= 0)
+            {
+                g.setColour (juce::Colours::white);
+                g.drawLine (c.x + std::sin (playA) * r0, c.y - std::cos (playA) * r0, c.x + std::sin (playA) * r1, c.y - std::cos (playA) * r1, 2.0f);
+            }
+        }
+        // case survolee (depot ou deplacement) et son choisi
+        if (hover.first >= 0) sector (g, hover.first, hover.second, dragLen > 0 ? dragLen : 1.0f, col::cue, 0.25f, 2.0f);
+        if (sel.first >= 0 && p.find (sel.first, sel.second) != nullptr)
+        {
+            const float len = mode == ResizeMode ? dragLen : spanOf (sel.first, sel.second);
+            sector (g, sel.first, sel.second, len, juce::Colours::white, mode == ResizeMode ? 0.15f : 0.0f, 2.0f);
+            // poignee de fin
+            auto [r0, r1] = band (sel.first, R, rIn, m.lanes);
+            const float a = angOf (sel.second + len);
+            g.setColour (juce::Colours::white);
+            g.drawLine (c.x + std::sin (a) * r0, c.y - std::cos (a) * r0, c.x + std::sin (a) * r1, c.y - std::cos (a) * r1, 4.0f);
+        }
+        if (p.slots.empty())
+        {
+            g.setColour (col::dim); g.setFont (fnt (13.0f));
+            g.drawFittedText ("Drag pads onto a ring, or press PULL ALL ONTO THE DIAL", juce::Rectangle<float> (rIn * 2.6f, 60).withCentre (c).toNearestInt(), juce::Justification::centred, 3);
+        }
+
+        // inspecteur
+        g.setColour (col::panel); g.fillRoundedRectangle (inspector.toFloat(), col::radius);
+        g.setColour (col::line); g.drawRoundedRectangle (inspector.toFloat().reduced (0.5f), col::radius, 1.0f);
+        auto ir = inspector.reduced (12, 10);
+        g.setColour (col::text); g.setFont (fnt (12.0f, true));
+        g.drawText ("SOUND", ir.removeFromTop (18), juce::Justification::centredLeft);
+        if (auto* s = selSlot())
+        {
+            g.setFont (fnt (15.0f, true)); g.setColour (spokesview::soundColour (colourOf (s->lane, s->spoke)));
+            g.drawFittedText (spin::slotLabel (*s), ir.removeFromTop (24), juce::Justification::centredLeft, 1);
+            g.setColour (col::dim); g.setFont (fnt (12.0f));
+            const float sp = spanOf (s->lane, s->spoke);
+            g.drawText ((p.mode == 0 ? "Ring " : "Turn ") + juce::String (s->lane + 1) + "  |  spoke " + juce::String (s->spoke + 1), ir.removeFromTop (18), juce::Justification::centredLeft);
+            g.drawText (juce::String (sp, 2) + " spokes  |  " + juce::String (sp * spin::kTurnSec / p.spokes, 3) + " s", ir.removeFromTop (18), juce::Justification::centredLeft);
+            g.drawText ("Gain " + juce::String (s->gainDb, 1) + " dB" + (s->stretch ? "  |  stretched" : (s->lengthSpokes > 0 ? "  |  cut" : "")), ir.removeFromTop (18), juce::Justification::centredLeft);
+        }
+        else
+        {
+            g.setColour (col::dim); g.setFont (fnt (12.0f));
+            g.drawFittedText ("Click a sound on the dial", ir.removeFromTop (40), juce::Justification::topLeft, 2);
+        }
+        g.setColour (col::dim); g.setFont (fnt (11.0f));
+        g.drawFittedText ("Drag a pad onto a spoke.\nDrag a sound to move it (onto another sound: swap, Alt: copy).\n"
+                          "Drag the white end line to make it shorter or longer (Shift: stretch).\nDouble-click: listen.  Del / right-click: remove.\nEsc: close.",
+                          hintArea.reduced (12, 0), juce::Justification::topLeft, 9);
+    }
+
+    // ---------------------------------------------------------------- souris
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        int l, k;
+        auto cur = juce::MouseCursor::NormalCursor;
+        if (handleAt (e.position, l, k)) cur = juce::MouseCursor::LeftRightResizeCursor;
+        else if (soundAt (e.position, l, k)) cur = juce::MouseCursor::DraggingHandCursor;
+        setMouseCursor (cur);
+    }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        grabKeyboardFocus();
+        int l, k;
+        mode = NoMode;
+        if (handleAt (e.position, l, k))
+        {
+            sel = { l, k }; mode = ResizeMode; dragLen = spanOf (l, k); lastA = angleAt (e.position);
+        }
+        else if (soundAt (e.position, l, k))
+        {
+            sel = { l, k };
+            if (e.mods.isPopupMenu()) { soundMenu(); return; }
+            mode = MoveMode;
+        }
+        else sel = { -1, -1 };
+        repaint();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (mode == ResizeMode)
+        {
+            const float a = angleAt (e.position);
+            float d = a - lastA;
+            if (d > juce::MathConstants<float>::pi) d -= juce::MathConstants<float>::twoPi;
+            if (d < -juce::MathConstants<float>::pi) d += juce::MathConstants<float>::twoPi;
+            lastA = a;
+            dragLen = juce::jlimit (0.1f, (float) prj().spokes * (prj().mode == 0 ? 1.0f : 2.0f), dragLen + d / stepA());
+            repaint (dialArea);
+        }
+        else if (mode == MoveMode && e.getDistanceFromDragStart() > 4)
+        {
+            int l, k;
+            hover = cellAt (e.position, l, k) ? std::pair<int, int> { l, k } : std::pair<int, int> { -1, -1 };
+            dragLen = spanOf (sel.first, sel.second);
+            setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+            repaint (dialArea);
+        }
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (mode == ResizeMode)
+        {
+            prj().setLength (sel.first, sel.second, dragLen, e.mods.isShiftDown() || (selSlot() != nullptr && selSlot()->stretch));
+            edited();
+        }
+        else if (mode == MoveMode && hover.first >= 0)
+        {
+            if (prj().move (sel.first, sel.second, hover.first, hover.second, e.mods.isAltDown() || e.mods.isCtrlDown())) { sel = hover; edited(); }
+        }
+        mode = NoMode; hover = { -1, -1 }; dragLen = 0;
+        repaint();
+    }
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        int l, k;
+        if (soundAt (e.position, l, k)) if (auto* s = prj().find (l, k)) listen (*s);
+    }
+    bool keyPressed (const juce::KeyPress& k) override
+    {
+        if (k == juce::KeyPress::escapeKey) { close(); return true; }
+        if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) { removeSelected(); return true; }
+        if (k == juce::KeyPress::spaceKey) { if (auto* s = selSlot()) listen (*s); return true; }
+        return true;   // l'editeur garde le clavier tant qu'il est ouvert
+    }
+
+    // ---------------------------------------------------------------- depots (pads, chops, bibliotheque, fichiers)
+    bool isInterestedInDragSource (const SourceDetails& d) override { const auto t = d.description.toString(); return t.startsWith ("pad:") || t.startsWith ("lib:"); }
+    void itemDragMove (const SourceDetails& d) override { int l, k; hover = cellAt (d.localPosition.toFloat(), l, k) ? std::pair<int, int> { l, k } : std::pair<int, int> { -1, -1 }; repaint (dialArea); }
+    void itemDragExit (const SourceDetails&) override { hover = { -1, -1 }; repaint (dialArea); }
+    void itemDropped (const SourceDetails& d) override
+    {
+        hover = { -1, -1 };
+        int l, k;
+        if (! cellAt (d.localPosition.toFloat(), l, k)) { repaint(); return; }
+        const auto t = d.description.toString();
+        if (t.startsWith ("pad:"))
+        {
+            const auto r = juce::StringArray::fromTokens (t.fromFirstOccurrenceOf ("pad:", false, false), ":", "");
+            const int bk = juce::jlimit (0, spin::kPadBanks - 1, r[0].getIntValue()), i = r[1].getIntValue();
+            if (i >= 0 && i < (int) prj().pads[bk].size()) prj().placePad (l, k, prj().pads[bk][(size_t) i]);
+        }
+        else
+        {
+            const int row = t.fromFirstOccurrenceOf ("lib:", false, false).getIntValue();
+            if (row >= 0 && row < (int) proc.visible.size()) prj().set (l, k, proc.library[(size_t) proc.visible[(size_t) row]].file.getFullPathName());
+        }
+        sel = { l, k };
+        edited();
+    }
+    bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
+    void fileDragMove (const juce::StringArray&, int x, int y) override { int l, k; hover = cellAt ({ (float) x, (float) y }, l, k) ? std::pair<int, int> { l, k } : std::pair<int, int> { -1, -1 }; repaint (dialArea); }
+    void fileDragExit (const juce::StringArray&) override { hover = { -1, -1 }; repaint (dialArea); }
+    void filesDropped (const juce::StringArray& files, int x, int y) override
+    {
+        hover = { -1, -1 };
+        int l, k;
+        if (pads.getBounds().contains (x, y))
+        {
+            for (auto& f : files) if (juce::File (f).existsAsFile()) { spin::SpokePad pd; pd.path = f; pd.label = juce::File (f).getFileNameWithoutExtension().substring (0, 18); pads.addPad (pd); }
+            return;
+        }
+        if (! cellAt ({ (float) x, (float) y }, l, k)) return;
+        auto& pr = prj();
+        for (auto& f : files)
+        {
+            if (l >= pr.lanes) break;
+            if (! juce::File (f).existsAsFile()) continue;
+            pr.set (l, k, f);
+            if (++k >= pr.spokes) { k = 0; ++l; }
+        }
+        edited();
+    }
+
+private:
+    SpinProcessor& proc;
+    PadBoard pads;
+    Pad closeB, absB, relB, spkDn, spkUp, lanDn, lanUp, buildB, origB, stretchB, gainDn, gainUp, playB, delB;
+    juce::Rectangle<int> titleArea, spkVal, lanVal, dialArea, inspector, hintArea;
+    std::pair<int, int> sel { -1, -1 }, hover { -1, -1 };
+    enum Mode { NoMode, MoveMode, ResizeMode } mode = NoMode;
+    float dragLen = 0, lastA = 0, playA = -1;
+    int shownSig = -1;
+    spokesview::Map cached;
+    bool mapDirty = true;
+
+    std::vector<Pad*> buttons() { return { &closeB, &absB, &relB, &spkDn, &spkUp, &lanDn, &lanUp, &buildB, &origB, &stretchB, &gainDn, &gainUp, &playB, &delB }; }
+    spin::SpokeProject& prj() { return proc.spokes[deck]; }
+    spin::SpokeSlot* selSlot()
+    {
+        for (auto& s : prj().slots) if (s.lane == sel.first && s.spoke == sel.second) return &s;
+        return nullptr;
+    }
+
+    const spokesview::Map& map()
+    {
+        if (mapDirty)
+        {
+            const bool trim = prj().trimSilence;
+            cached = spokesview::Map::fromProject (prj(), [this, trim] (const spin::SpokeSlot& s) { return spokeEnvelope (proc, s, trim); });
+            mapDirty = false;
+        }
+        return cached;
+    }
+    float spanOf (int l, int k)
+    {
+        const auto& m = map();
+        const size_t i = (size_t) (l * m.spokes + k);
+        return i < m.spans.size() ? m.spans[i] : 1.0f;
+    }
+    int colourOf (int l, int k) { const auto& m = map(); const size_t i = (size_t) (l * m.spokes + k); return i < m.colours.size() ? m.colours[i] : 0; }
+
+    // le vinyle de la platine suit chaque modification (sans s'arreter s'il tourne)
+    void edited()
+    {
+        mapDirty = true;
+        if (proc.isSpokeTrack (deck)) proc.buildSpokes (deck, true);
+        repaint();
+    }
+    void setMode (int md)
+    {
+        auto& p = prj();
+        if (p.mode == md) return;
+        p.mode = md;
+        p.lanes = juce::jlimit (1, md == 0 ? spin::kMaxRings : spin::kMaxTurns, p.lanes);
+        edited();
+    }
+    void removeSelected()
+    {
+        if (selSlot() == nullptr) return;
+        prj().clear (sel.first, sel.second);
+        sel = { -1, -1 };
+        edited();
+    }
+    void listen (const spin::SpokeSlot& s)
+    {
+        proc.previewStems = s.stems;
+        if (s.isChop()) proc.previewRegion (juce::File (s.path), s.startSec, s.endSec);
+        else proc.startPreview (juce::File (s.path));
+    }
+    void soundMenu()
+    {
+        auto* s = selSlot();
+        if (s == nullptr) return;
+        juce::PopupMenu m;
+        m.addSectionHeader (spin::slotLabel (*s));
+        m.addItem (1, "Listen");
+        m.addItem (2, "Original length", s->lengthSpokes > 0);
+        m.addItem (3, "Stretch (pitch follows)", true, s->stretch);
+        m.addItem (4, "Fit to 1 spoke");
+        m.addItem (5, "Fit to 2 spokes");
+        m.addSeparator();
+        m.addItem (6, "Remove");
+        m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this] (int r)
+        {
+            auto* ss = selSlot();
+            if (ss == nullptr || r == 0) return;
+            if (r == 1) { listen (*ss); return; }
+            if (r == 2) prj().setLength (ss->lane, ss->spoke, 0.0f, false);
+            else if (r == 3) prj().setLength (ss->lane, ss->spoke, ss->lengthSpokes > 0 ? ss->lengthSpokes : spanOf (ss->lane, ss->spoke), ! ss->stretch);
+            else if (r == 4 || r == 5) prj().setLength (ss->lane, ss->spoke, (float) (r - 3), true);
+            else if (r == 6) { removeSelected(); return; }
+            edited();
+        });
+    }
+
+    // ---- geometrie : 12 h = depart, rayons dans le sens des aiguilles, anneau 1 a l'exterieur
+    float R() const { return dialArea.getWidth() * 0.5f - 22.0f; }
+    float rInner() const { return R() * 0.24f; }
+    float stepA() const { return juce::MathConstants<float>::twoPi / (float) proc.spokes[deck].spokes; }
+    float offA() const { return juce::degreesToRadians ((float) proc.spokes[deck].offsetDeg); }
+    float angOf (float spokePos) const { return offA() + spokePos * stepA(); }
+    static std::pair<float, float> band (int lane, float R, float rIn, int lanes) { const float bw = (R - rIn) / lanes; const float r1 = R - lane * bw; return { r1 - bw, r1 }; }
+    float angleAt (juce::Point<float> p) const
+    {
+        const auto c = dialArea.toFloat().getCentre();
+        float a = std::atan2 (p.x - c.x, -(p.y - c.y));
+        return a < 0 ? a + juce::MathConstants<float>::twoPi : a;
+    }
+    // anneau / rayon sous la souris
+    bool cellAt (juce::Point<float> p, int& l, int& k) const
+    {
+        const auto& pr = proc.spokes[deck];
+        const auto c = dialArea.toFloat().getCentre();
+        const float r = p.getDistanceFrom (c);
+        if (r > R() || r < rInner()) return false;
+        l = juce::jlimit (0, pr.lanes - 1, (int) ((R() - r) / ((R() - rInner()) / pr.lanes)));
+        float a = angleAt (p) - offA();
+        while (a < 0) a += juce::MathConstants<float>::twoPi;
+        k = juce::jlimit (0, pr.spokes - 1, (int) (a / stepA()));
+        return true;
+    }
+    bool soundAt (juce::Point<float> p, int& l, int& k)
+    {
+        int kk;
+        if (! cellAt (p, l, kk)) return false;
+        auto& pr = prj();
+        float a = angleAt (p) - offA();
+        while (a < 0) a += juce::MathConstants<float>::twoPi;
+        for (int s = pr.spokes - 1; s >= 0; --s)
+        {
+            if (pr.find (l, s) == nullptr) continue;
+            float d = a - s * stepA();
+            if (d < 0) d += juce::MathConstants<float>::twoPi;
+            if (d <= spanOf (l, s) * stepA()) { k = s; return true; }
+        }
+        return false;
+    }
+    bool handleAt (juce::Point<float> p, int& l, int& k)
+    {
+        int kk;
+        if (! cellAt (p, l, kk)) return false;
+        const float r = p.getDistanceFrom (dialArea.toFloat().getCentre());
+        auto& pr = prj();
+        for (int s = 0; s < pr.spokes; ++s)
+        {
+            if (pr.find (l, s) == nullptr) continue;
+            float d = angleAt (p) - angOf (s + spanOf (l, s));
+            d = std::remainder (d, juce::MathConstants<float>::twoPi);
+            if (std::abs (d) * r < 7.0f) { k = s; return true; }
+        }
+        return false;
+    }
+    void sector (juce::Graphics& g, int lane, int spoke, float len, juce::Colour c, float fillA, float stroke)
+    {
+        const auto ctr = dialArea.toFloat().getCentre();
+        auto [r0, r1] = band (lane, R(), rInner(), prj().lanes);
+        juce::Path p;
+        p.addPieSegment (ctr.x - r1, ctr.y - r1, 2 * r1, 2 * r1, angOf ((float) spoke), angOf (spoke + len), r0 / r1);
+        if (fillA > 0) { g.setColour (c.withAlpha (fillA)); g.fillPath (p); }
+        g.setColour (c); g.strokePath (p, juce::PathStrokeType (stroke));
+    }
 };

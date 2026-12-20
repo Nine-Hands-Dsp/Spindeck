@@ -625,6 +625,8 @@ private:
 
 #include "SpokesView.h"
 
+void spinOpenDialEditor (juce::Component* from, int deck);   // editeur du disque (defini apres SpinContent)
+
 //==============================================================================
 // platine : plateau metal, vinyle realiste (sillons, plages, reflet en noeud papillon fixe sous la lumiere),
 // etiquette qui tourne avec la lecture, bras de lecture qui avance du bord vers le centre au fil du morceau.
@@ -916,6 +918,13 @@ public:
         if (d < -juce::MathConstants<float>::pi) d += juce::MathConstants<float>::twoPi;
         lastAngle = a;
         proc.post (deck, cmdTicks, d / juce::MathConstants<float>::twoPi * 128.0);
+    }
+    // double-clic sur le disque : editeur SPOKES du vinyle (placer, deplacer, allonger, retirer les sons)
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        if (onArm (e.position) || e.position.getDistanceFrom (centre()) > discR()) return;
+        proc.post (deck, cmdTouchUp);
+        spinOpenDialEditor (this, deck);
     }
     void mouseUp (const juce::MouseEvent&) override
     {
@@ -2882,9 +2891,12 @@ public:
         auto r = getLocalBounds().reduced (12, 8);              // memes marges que les formes d'onde (12 px)
         const int bw = 100;
         // SCRATCH / FULL / MENU : la bibliotheque s'ouvre par le bouton LIBRARY du mixer
-        const int ids[3] = { 0, 2, 3 };
-        auto seg = r.removeFromRight (3 * bw).withSizeKeepingCentre (3 * bw, 36);
-        for (int i = 0; i < 3; ++i) btn.push_back ({ seg.withX (seg.getX() + i * bw).withWidth (bw), ids[i] });
+        // application autonome : pas de FULL, la fenetre Windows a son bouton Agrandir (plein ecran normal)
+        const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
+        std::vector<int> ids = standalone ? std::vector<int> { 0, 3 } : std::vector<int> { 0, 2, 3 };
+        const int n = (int) ids.size();
+        auto seg = r.removeFromRight (n * bw).withSizeKeepingCentre (n * bw, 36);
+        for (int i = 0; i < n; ++i) btn.push_back ({ seg.withX (seg.getX() + i * bw).withWidth (bw), ids[(size_t) i] });
         r.removeFromRight (26);
         vuArea = r.removeFromRight (180).withSizeKeepingCentre (180, 18).translated (0, 7);
         r.removeFromRight (26);
@@ -3171,8 +3183,9 @@ class SpinContent : public juce::Component, public juce::DragAndDropContainer
 public:
     explicit SpinContent (SpinProcessor& p)
         : proc (p), themeInit ((col::apply (p.theme.load()), 0)), top (p), laneA (p, 0), laneB (p, 1), deckA (p, 0), deckB (p, 1), mixer (p),
-          buttons (deckA, deckB), library (p), spokes (p)
+          buttons (deckA, deckB), library (p), spokes (p), dialEd (p)
     {
+        addChildComponent (dialEd);
         setLookAndFeel (&look);
         for (auto* c : std::initializer_list<juce::Component*> { &top, &laneA, &laneB, &deckA, &deckB, &mixer, &buttons, &library, &spokes })
             addAndMakeVisible (c);
@@ -3188,6 +3201,7 @@ public:
         const bool libMax = proc.libraryToggle.load() || spk;
         if (libMax != libraryMax || spk != spokesOpen) { libraryMax = libMax; spokesOpen = spk; resized(); }
         if (spokesOpen) spokes.tick();
+        dialEd.tick();
         if (! libraryMax) { deckA.tick(); deckB.tick(); }
         if (! libraryMax || gLayout > 0) mixer.tick();
         library.tick();
@@ -3198,6 +3212,7 @@ public:
     void resized() override
     {
         auto b = getLocalBounds();
+        dialEd.setBounds (b);
         top.setBounds (b.removeFromTop (52));
         b.reduce (12, 8);
         laneA.setBounds (b.removeFromTop (layoutLaneH()));
@@ -3266,9 +3281,12 @@ private:
     ButtonsPanel buttons;
     LibraryPanel library;
     SpokesPanel spokes;
+    DialEditor dialEd;
     bool libraryMax = false, spokesOpen = false;
 
 public:
+    // double-clic sur une platine : editeur du disque SPOKES par-dessus toute la fenetre
+    void openDialEditor (int d) { dialEd.setBounds (getLocalBounds()); dialEd.open (d); }
     bool spokesKey (const juce::KeyPress& k) { return spokesOpen && (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && spokes.deleteSelected(); }
 };
 
@@ -3369,7 +3387,8 @@ juce::PopupMenu SpinContent::buildMenu()
     size.addSeparator();
     size.addSubMenu ("Default size", defSizes);
     m.addSubMenu ("Plugin size", size, ed == nullptr || ! ed->isFullScreen());
-    m.addItem (60, "Full screen", ed != nullptr, ed != nullptr && ed->isFullScreen());
+    if (proc.wrapperType != juce::AudioProcessor::wrapperType_Standalone)   // application autonome : bouton Agrandir de la fenetre
+        m.addItem (60, "Full screen", ed != nullptr, ed != nullptr && ed->isFullScreen());
 
     juce::PopupMenu colM, glowM;
     colM.addItem (80, "Deck A colour...");
@@ -3793,3 +3812,9 @@ juce::PopupMenu SpinEditor::buildContextMenu (int learnIdx)
 {
     return learnIdx >= 0 ? spinControlMenu (proc, learnIdx) : content->buildMenu();
 }
+
+void spinOpenDialEditor (juce::Component* from, int deck)
+{
+    if (auto* c = from->findParentComponentOfClass<SpinContent>()) c->openDialEditor (deck);
+}
+
