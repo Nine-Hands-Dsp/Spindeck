@@ -17,6 +17,7 @@ public:
     void resized() override;
     void parentHierarchyChanged() override;
     void visibilityChanged() override;
+    bool keyPressed (const juce::KeyPress&) override;
 
     static constexpr int numSizes = 3;
     NineHandsWindow::HostLock hostLock;     // fenetre du DAW : jamais sous 100 % ni au-dela de 150 % (plein ecran a part)

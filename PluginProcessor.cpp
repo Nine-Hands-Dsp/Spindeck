@@ -85,6 +85,32 @@ private:
     int gen;
 };
 
+class SpokeJob : public juce::ThreadPoolJob
+{
+public:
+    SpokeJob (SpinProcessor& p, int d, spin::SpokeProject pr, int g, bool hot) : juce::ThreadPoolJob ("spokes"), proc (p), deckIdx (d), proj (std::move (pr)), gen (g), keep (hot) {}
+    JobStatus runJob() override
+    {
+        auto r = std::make_shared<spin::SpokeResult>();
+        spin::buildSpokes (proj, proc.formats, *r, [this] { return shouldExit(); });
+        if (shouldExit()) return jobHasFinished;
+        if (r->track) r->track->keepPlayback = keep;
+        std::lock_guard<std::mutex> lk (proc.loadLock);
+        proc.loadedResult[deckIdx] = r->track;
+        proc.loadedError[deckIdx] = r->track ? juce::String() : juce::String ("SPOKES build failed");
+        proc.spokeBuilt[deckIdx] = r;
+        proc.loadedGen[deckIdx] = gen;
+        proc.loadedReady[deckIdx] = true;
+        return jobHasFinished;
+    }
+private:
+    SpinProcessor& proc;
+    int deckIdx;
+    spin::SpokeProject proj;
+    int gen;
+    bool keep;
+};
+
 class ScanJob : public juce::ThreadPoolJob
 {
 public:
@@ -267,6 +293,7 @@ void SpinProcessor::jumpTo (int di, double p, bool stop)
 {
     auto& d = deck[di];
     d.fadeTarget = p;
+    d.fadeShift = 0;
     d.fadeStop = stop;
     d.fade = 1;                                                  // fondu de sortie puis saut, puis fondu d'entree
 }
@@ -334,6 +361,11 @@ void SpinProcessor::applyCmd (const Cmd& c)
         case cmdPitchDown:
         case cmdPitchUp:
         {
+            if (d.t != nullptr && d.t->spokeMode > 0)                  // SPOKES : PITCH - / + = anneau ou tour precedent / suivant
+            {
+                applyCmd ({ di, cmdLaneStep, c.type == cmdPitchUp ? 1.0 : -1.0 });
+                break;
+            }
             d.pitchDir = c.type == cmdPitchUp ? 1 : -1;
             d.pitchHold = 0;
             const int range = juce::jlimit (0, 3, (int) paramValue (deckParam (pRangeA, di)));
@@ -355,9 +387,46 @@ void SpinProcessor::applyCmd (const Cmd& c)
             d.mouseScratch = false;
             break;
 
+        case cmdLaneStep:
+        case cmdLaneSet:
+        case cmdLaneDrop:
+        {
+            if (d.t == nullptr || d.t->spokeMode == 0) break;
+            const double turn = d.t->turnFrames;
+            const int lanes = juce::jmax (1, d.t->spokeLanes);
+            if (d.t->spokeMode == 1)
+            {
+                // ABS : on passe a l'anneau voisin au meme angle (le scratch continue sans perdre sa place)
+                const bool pend = d.fade > 0 && d.fadeShift != 0;
+                const int now = pend ? d.lane + (int) std::lround (d.fadeShift / turn) : d.lane;
+                const int to = juce::jlimit (0, lanes - 1, c.type != cmdLaneStep ? (int) c.value : now + (int) c.value);
+                if (to == now) break;
+                if (d.fade > 0 && ! pend) break;                       // un saut est deja en cours
+                d.fadeShift = (to - d.lane) * turn;                    // l'anneau change a la fin du fondu de sortie
+                d.fadeTarget = -1; d.fadeStop = false; d.fade = 1;
+            }
+            else
+            {
+                // REL : saut au debut d'un tour (repere 12 h = premier rayon), la lecture continue
+                const double off = d.t->spokeOffsetDeg / 360.0 * turn;
+                const int cur = juce::jlimit (0, lanes - 1, (int) std::floor ((d.pos - off) / turn + 1e-6));
+                const int to = juce::jlimit (0, lanes - 1, c.type != cmdLaneStep ? (int) c.value : cur + (int) c.value);
+                if (c.type == cmdLaneDrop)                              // bras pose sur un autre tour : meme angle du disque
+                {
+                    if (to == cur) break;
+                    const double phase = std::fmod (std::fmod (d.pos - off, turn) + turn, turn);
+                    jumpTo (di, to * turn + off + phase, false);
+                }
+                else jumpTo (di, to * turn + off, false);
+            }
+            break;
+        }
+
         case cmdTicks:
             if (d.t == nullptr) break;
-            if (d.mouseScratch || (d.touched && scratchMode.load()))
+            if (d.t->spokeMode == 1 && (d.mouseScratch || (d.touched && scratchMode.load())))
+                d.target += c.value * framesPerTick;                   // ABS : sillon ferme, pas de butee
+            else if (d.mouseScratch || (d.touched && scratchMode.load()))
                 d.target = juce::jlimit (0.0, (double) d.t->numFrames, d.target + c.value * framesPerTick);
             else if (d.playing)
                 d.nudge = juce::jlimit (-0.3, 0.3, d.nudge + c.value * 0.006);   // bord du jog : on pousse / freine le disque
@@ -496,6 +565,8 @@ void SpinProcessor::renderDecks (float* outL, float* outR, int start, int n)
         const double w = 2.0 * juce::MathConstants<double>::pi * 18.0 / hostRate;   // ressort du scratch
         const double nudgeDecay = std::exp (-1.0 / (0.12 * hostRate));
         const double maxPos = (double) d.t->numFrames;
+        const bool absGroove = d.t->spokeMode == 1 && d.t->turnFrames > 0;
+        const double turnF = d.t->turnFrames;
 
         for (int i = 0; i < n; ++i)
         {
@@ -525,6 +596,12 @@ void SpinProcessor::renderDecks (float* outL, float* outR, int start, int n)
                 d.pos += d.speed;
             }
 
+            if (absGroove)                                            // SPOKES ABS : l'anneau tourne sans fin (sillon ferme)
+            {
+                const double lo = d.lane * turnF, hi = lo + turnF;
+                while (d.pos >= hi) { d.pos -= turnF; d.target -= turnF; }
+                while (d.pos < lo)  { d.pos += turnF; d.target += turnF; }
+            }
             if (d.pos >= maxPos) { d.pos = maxPos; d.playing = false; d.cueHeld = false; d.speed = 0; d.vel = 0; }
             if (d.pos < 0.0)     { d.pos = 0.0; if (d.speed < 0) d.speed = 0; if (d.vel < 0) d.vel = 0; }
 
@@ -535,8 +612,17 @@ void SpinProcessor::renderDecks (float* outL, float* outR, int start, int n)
                 if (d.gainEnv <= 0.0f)
                 {
                     d.gainEnv = 0.0f;
-                    d.pos = juce::jlimit (0.0, maxPos, d.fadeTarget);
-                    d.target = d.pos;
+                    if (d.fadeShift != 0)
+                    {
+                        d.pos += d.fadeShift; d.target += d.fadeShift; d.fadeShift = 0;
+                        if (absGroove) d.lane = juce::jlimit (0, d.t->spokeLanes - 1, (int) (d.pos / turnF));
+                    }
+                    else
+                    {
+                        d.pos = juce::jlimit (0.0, maxPos, d.fadeTarget);
+                        d.target = d.pos;
+                        if (absGroove) d.lane = juce::jlimit (0, d.t->spokeLanes - 1, (int) (d.pos / turnF));   // saut (cue, vue d'ensemble) : l'anneau suit
+                    }
                     if (d.fadeStop) { d.playing = false; d.speed = 0; d.vel = 0; }
                     d.fade = 0;
                 }
@@ -653,11 +739,23 @@ void SpinProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         if (auto* p = pendingTrack[di].exchange (nullptr))
         {
             auto& d = deck[di];
+            if (p->keepPlayback && d.t != nullptr && d.t->spokeMode > 0 && p->spokeMode > 0)
+            {
+                // SPOKES regle sur le disque : nouvelle piste, meme place, la lecture continue
+                d.t = p;
+                d.lane = juce::jlimit (0, juce::jmax (0, p->spokeLanes - 1), d.lane);
+                d.pos = juce::jlimit (0.0, (double) p->numFrames - 1.0, d.pos);
+                d.target = juce::jlimit (0.0, (double) p->numFrames - 1.0, d.target);
+                d.fade = 0; d.fadeShift = 0;
+                view[di].appliedGen.store (p->id);
+                continue;
+            }
             d.t = p;
             d.pos = d.cue = d.target = p->initialCue;
             d.speed = d.vel = d.nudge = 0;
             d.playing = d.cueHeld = d.reverse = false;
-            d.fade = 0; d.gainEnv = 1.0f; d.motionEnv = 0.0f;
+            d.fade = 0; d.fadeShift = 0; d.gainEnv = 1.0f; d.motionEnv = 0.0f;
+            d.lane = 0;
             view[di].appliedGen.store (p->id);
         }
 
@@ -699,6 +797,9 @@ void SpinProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         v.scratching.store (d.scratch, std::memory_order_relaxed);
         v.reverse.store (d.reverse, std::memory_order_relaxed);
         v.cueHeld.store (d.cueHeld, std::memory_order_relaxed);
+        if (d.t != nullptr && d.t->spokeMode == 1) v.lane.store (d.lane, std::memory_order_relaxed);
+        else if (d.t != nullptr && d.t->spokeMode == 2 && d.t->turnFrames > 0)
+            v.lane.store (juce::jlimit (0, d.t->spokeLanes - 1, (int) std::floor ((d.pos - d.t->spokeOffsetDeg / 360.0 * d.t->turnFrames) / d.t->turnFrames + 1e-6)), std::memory_order_relaxed);
         v.rate.store (1.0f + paramValue (deckParam (pPitchA, di)) * kRanges[juce::jlimit (0, 3, (int) paramValue (deckParam (pRangeA, di)))], std::memory_order_relaxed);
         v.level.store (std::max (d.peak, v.level.load (std::memory_order_relaxed)), std::memory_order_relaxed);
         d.peak = 0;
@@ -794,6 +895,12 @@ void SpinProcessor::publishLoaded()
         t->id = ++trackIdCounter;
         double cue = 0;                                           // premier son audible
         for (size_t c = 0; c < t->wPeak.size(); ++c) if (t->wPeak[c] > 6) { cue = (double) c * kWaveHop; break; }
+        {
+            std::lock_guard<std::mutex> lk (loadLock);
+            lastSpoke[di] = t->spokeMode > 0 ? spokeBuilt[di] : nullptr;
+            spokeBuilt[di] = nullptr;
+        }
+        if (t->spokeMode > 0) cue = t->spokeOffsetDeg / 360.0 * t->turnFrames;   // SPOKES : premier rayon
         if (restoreCue[di] >= 0 && restoreCue[di] < (double) t->numFrames) cue = restoreCue[di];
         restoreCue[di] = -1;
         t->initialCue = cue;
@@ -820,6 +927,18 @@ void SpinProcessor::loadFile (int di, const juce::File& f)
     loading[di] = true;
     status[di] = {};
     pool.addJob (new LoadJob (*this, di, f, ++loadGen[di]), true);
+}
+
+void SpinProcessor::buildSpokes (int di, bool keepPlaying)
+{
+    di = juce::jlimit (0, 1, di);
+    keepPlaying = keepPlaying && isSpokeTrack (di);
+    if (! keepPlaying && view[di].playing.load()) { status[di] = "Stop the deck before loading"; return; }
+    if (spokes[di].slots.empty()) { status[di] = "SPOKES: drop sounds on the spokes first"; return; }
+    loading[di] = true;
+    status[di] = {};
+    if (! keepPlaying) loading[di] = true; else loading[di] = false;
+    pool.addJob (new SpokeJob (*this, di, spokes[di], ++loadGen[di], keepPlaying), true);
 }
 
 void SpinProcessor::loadSelected (int di)
@@ -987,6 +1106,7 @@ void SpinProcessor::startPreview (const juce::File& f)
     previewActive = true;
     previewPlaying = true;
     previewStopReq = false;
+    previewStopAtSec = -1.0;
     pendingPreview.store (p.get());
     previewHeld.push_back (std::move (p));
 }
@@ -1008,7 +1128,16 @@ void SpinProcessor::togglePreviewSelected()
 
 void SpinProcessor::seekPreview (double norm)
 {
-    if (previewActive) previewSeekReq = juce::jlimit (0.0, 1.0, norm);
+    if (previewActive) { previewStopAtSec = -1.0; previewSeekReq = juce::jlimit (0.0, 1.0, norm); }
+}
+
+void SpinProcessor::previewRegion (const juce::File& f, double s0, double s1)
+{
+    previewFollowSel = -2;
+    if (! previewActive || previewPath != f) startPreview (f);
+    if (previewLenSec.load() <= 0) return;
+    previewStopAtSec = s1;
+    previewSeekReq = juce::jlimit (0.0, 1.0, s0 / previewLenSec.load());
 }
 
 void SpinProcessor::renderPreview (juce::AudioBuffer<float>& buffer, int n)
@@ -1037,6 +1166,10 @@ void SpinProcessor::renderPreview (juce::AudioBuffer<float>& buffer, int n)
         if (pbus.getNumChannels() >= 2) { dl = pbus.getWritePointer (0); dr = pbus.getWritePointer (1); mixed = false; }
     }
 
+    if (const double stopAt = previewStopAtSec.load(); stopAt >= 0.0 && pvPos >= stopAt * pv->sampleRate)
+    {
+        pvPlaying = false; previewStopAtSec = -1.0;                // fin du chop ecoute
+    }
     const float target = pvPlaying ? previewVolume.load() * previewVolume.load() : 0.0f;
     if (! pvPlaying && pvGain < 1e-4f) { pvGain = 0; previewPlaying = false; previewLevel = 0; return; }
 
@@ -1097,6 +1230,16 @@ void SpinProcessor::getStateInformation (juce::MemoryBlock& dest)
         xml->setAttribute ("track" + s, current[di] ? current[di]->path : juce::String());
         xml->setAttribute ("cue" + s, view[di].cue.load());
     }
+    // SPOKES : projets des deux platines, et piste SPOKES chargee (reconstruite a l'ouverture du projet)
+    while (auto* old = xml->getChildByName ("SPOKES")) xml->removeChildElement (old, true);
+    for (int di = 0; di < 2; ++di)
+    {
+        auto v = spokes[di].toTree();
+        v.setProperty ("deck", di, nullptr);
+        v.setProperty ("loaded", isSpokeTrack (di), nullptr);
+        xml->addChildElement (v.createXml().release());
+    }
+    xml->setAttribute ("chopSource", chopSource.getFullPathName());
     xml->setAttribute ("uiScale", uiScaleIdx);
     xml->setAttribute ("uiFullScreen", uiFullScreen);
     xml->setAttribute ("scratchMode", scratchMode.load());
@@ -1110,12 +1253,22 @@ void SpinProcessor::setStateInformation (const void* data, int size)
 {
     std::unique_ptr<juce::XmlElement> xml (getXmlFromBinary (data, size));
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
+    bool spokeLoad[2] {};
+    while (auto* sp = xml->getChildByName ("SPOKES"))
+    {
+        const auto v = juce::ValueTree::fromXml (*sp);
+        const int di = juce::jlimit (0, 1, (int) v.getProperty ("deck", 0));
+        spokes[di] = spin::SpokeProject::fromTree (v);
+        spokeLoad[di] = (bool) v.getProperty ("loaded", false);
+        xml->removeChildElement (sp, true);
+    }
     apvts.replaceState (juce::ValueTree::fromXml (*xml));
     // anciens projets : le haut des volumes valait +3,9 dB et le 0 dB etait a 0,8 -> on garde le meme niveau (plafonne a 0 dB)
     if (! xml->getBoolAttribute ("unityFaders", false))
         for (int i : { (int) pVolA, (int) pVolB, (int) pMaster })
             if (auto* prm = apvts.getParameter (kParamIds[i]))
                 prm->setValueNotifyingHost (juce::jmin (1.0f, prm->getValue() / 0.8f));
+    if (const auto cs = xml->getStringAttribute ("chopSource"); cs.isNotEmpty() && juce::File::isAbsolutePath (cs)) chopSource = juce::File (cs);
     uiScaleIdx = xml->getIntAttribute ("uiScale", -1);
     uiScaleIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
     uiFullScreen = xml->getBoolAttribute ("uiFullScreen", false);
@@ -1130,6 +1283,11 @@ void SpinProcessor::setStateInformation (const void* data, int size)
     {
         const juce::String s (di == 0 ? "A" : "B");
         const juce::File f (xml->getStringAttribute ("track" + s));
+        if (spokeLoad[di] && ! spokes[di].slots.empty())
+        {
+            if (! isSpokeTrack (di)) buildSpokes (di);
+            continue;
+        }
         if (f.existsAsFile() && (current[di] == nullptr || current[di]->path != f.getFullPathName()))
         {
             restoreCue[di] = xml->getDoubleAttribute ("cue" + s, -1);

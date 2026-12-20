@@ -8,6 +8,7 @@
 #include <mutex>
 #include <map>
 #include "Track.h"
+#include "Spokes.h"
 
 namespace spin
 {
@@ -16,7 +17,9 @@ namespace spin
     {
         cmdPlay, cmdCueDown, cmdCueUp, cmdSync, cmdRevDown, cmdRevUp,
         cmdPitchDown, cmdPitchUp, cmdPitchRelease, cmdPitchReset,
-        cmdSeekNorm, cmdTouchDown, cmdTouchUp, cmdTicks, cmdNudge, cmdScratchMode, cmdEject
+        cmdSeekNorm, cmdTouchDown, cmdTouchUp, cmdTicks, cmdNudge, cmdScratchMode, cmdEject,
+        cmdLaneStep, cmdLaneSet,                                  // SPOKES : anneau / tour suivant ou precedent, tour n
+        cmdLaneDrop                                               // SPOKES : bras pose sur l'anneau / le tour n, au meme angle
     };
     struct Cmd { int deck = 0; int type = 0; double value = 0; };
 
@@ -37,6 +40,7 @@ namespace spin
         std::atomic<float>  rate { 1 }, level { 0 };
         std::atomic<bool>   playing { false }, scratching { false }, reverse { false }, cueHeld { false };
         std::atomic<int>    appliedGen { 0 };
+        std::atomic<int>    lane { 0 };                         // SPOKES : anneau (ABS) ou tour (REL) sous la tete
     };
 
     // une entree de la bibliotheque
@@ -86,6 +90,17 @@ public:
     juce::String deckStatus (int deck) const;                  // "Chargement…", erreur, ou vide
     bool isLoading (int deck) const { return loading[(size_t) deck]; }
     spin::TrackPtr track (int deck) const { return current[(size_t) deck]; }
+
+    // SPOKES (outils de scratch facon SpokeBank) : un projet par platine, construit en fond puis charge comme une piste
+    spin::SpokeProject spokes[2];
+    std::atomic<int> spokesDeck { 0 };                         // platine editee dans le panneau SPOKES
+    std::atomic<bool> spokesToggle { false };                  // panneau SPOKES ouvert
+    juce::File chopSource;                                     // fichier complet ouvert dans le decoupeur (garde avec le projet)
+    void buildSpokes (int deck, bool keepPlaying = false);    // keepPlaying : reglage sur le disque, la platine continue
+    bool isSpokeTrack (int deck) const { return current[(size_t) deck] != nullptr && current[(size_t) deck]->spokeMode > 0; }
+    std::shared_ptr<spin::SpokeResult> spokeResult (int deck) const { return lastSpoke[(size_t) deck]; }
+    juce::String spokeReport (int deck) const { return lastSpoke[(size_t) deck] ? lastSpoke[(size_t) deck]->report : juce::String(); }
+    juce::AudioFormatManager& audioFormats() { return formats; }
     spin::DeckView view[2];
     std::atomic<float> masterLevelL { 0 }, masterLevelR { 0 };
     std::atomic<bool> scratchMode { false };
@@ -110,6 +125,7 @@ public:
     void stopPreview();
     void togglePreviewSelected();
     void seekPreview (double norm);
+    void previewRegion (const juce::File& f, double startSec, double endSec);   // ecoute d'un chop (SPOKES)
     bool isPreviewing() const { return previewActive; }
     juce::File previewFile() const { return previewPath; }
     std::atomic<double> previewPosSec { 0 }, previewLenSec { 0 };
@@ -178,6 +194,8 @@ private:
         double target = 0, vel = 0;                            // ressort du scratch (images, images/echantillon)
         double nudge = 0;
         int pitchDir = 0, pitchHold = 0;
+        int lane = 0;                                          // SPOKES ABS : anneau joue (sillon ferme)
+        double fadeShift = 0;                                  // saut relatif (changement d'anneau sans perdre la phase)
         int fade = 0; double fadeTarget = -1; bool fadeStop = false;   // saut sans clic
         float gainEnv = 1.0f;
         float motionEnv = 0.0f;                                // silence quand le disque est immobile
@@ -209,6 +227,7 @@ private:
     bool loading[2] {};
     juce::String status[2];
     spin::TrackPtr current[2];
+    std::shared_ptr<spin::SpokeResult> lastSpoke[2], spokeBuilt[2];
     std::vector<spin::TrackPtr> held[2];                        // pistes encore utilisables par l'audio
     double restoreCue[2] { -1, -1 };
     int trackIdCounter = 0;
@@ -238,6 +257,7 @@ private:
     std::atomic<Preview*> pendingPreview { nullptr };
     std::atomic<int> previewAppliedId { 0 };
     std::atomic<bool> previewStopReq { false };
+    std::atomic<double> previewStopAtSec { -1.0 };
     std::atomic<double> previewSeekReq { -1.0 };
     Preview* pv = nullptr;                                      // thread audio
     double pvPos = 0;
@@ -250,6 +270,7 @@ private:
     void renderPreview (juce::AudioBuffer<float>& buffer, int n);
 
     friend class LoadJob;
+    friend class SpokeJob;
     friend class ScanJob;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SpinProcessor)
 };

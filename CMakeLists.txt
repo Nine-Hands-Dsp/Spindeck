@@ -6,7 +6,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
 endif()
 
-project(Spindeck VERSION 1.1.2)
+project(Spindeck VERSION 1.2.0)
 
 # JUCE 8.0.15 :
 #  1) dossier indique avec -DJUCE_DIR=...            (copie locale)
@@ -27,12 +27,13 @@ else()
     FetchContent_MakeAvailable(JUCE)
 endif()
 
-juce_add_binary_data(SpinAssets SOURCES nine_hands_logo_blanc.png nine_hands_logo_noir.png)
+juce_add_binary_data(SpinAssets SOURCES nine_hands_logo_blanc.png nine_hands_logo_noir.png
+    assets/arm.png assets/arm_shadow.png assets/arm_base.png assets/lever.png assets/lever_up.png)
 
 if(APPLE)
-  set(SPIN_FORMATS VST3 AU)
+  set(SPIN_FORMATS VST3 AU Standalone)
 else()
-  set(SPIN_FORMATS VST3)
+  set(SPIN_FORMATS VST3 Standalone)
 endif()
 
 # instrument : la piste Reaper doit etre armee avec le monitoring, entree MIDI = ION Discover DJ
@@ -48,6 +49,8 @@ juce_add_plugin(Spindeck
   NEEDS_MIDI_OUTPUT TRUE
   EDITOR_WANTS_KEYBOARD_FOCUS TRUE
   PRODUCT_NAME "Spindeck"
+  ICON_BIG assets/spindeck_icon_1024.png       # icone de Spindeck.exe / Spindeck.app (tools/make_icon.py)
+  ICON_SMALL assets/spindeck_icon_256.png
   BUNDLE_ID com.ninehandsdsp.spindeck
   COPY_PLUGIN_AFTER_BUILD FALSE)
 
@@ -55,7 +58,9 @@ target_sources(Spindeck PRIVATE
   PluginProcessor.cpp
   PluginEditor.cpp
   NativeWindow.cpp
-  Track.cpp)
+  StandaloneApp.cpp
+  Track.cpp
+  Spokes.cpp)
 
 
 # verrou de taille de la fenetre du DAW (jamais sous 60 %, jamais au-dela de 150 %)
@@ -74,7 +79,8 @@ target_compile_definitions(Spindeck PUBLIC
   JUCE_USE_MP3AUDIOFORMAT=1
   JUCE_USE_FLAC=1
   JUCE_USE_OGGVORBIS=1
-  JUCE_VST3_CAN_REPLACE_VST2=0)
+  JUCE_VST3_CAN_REPLACE_VST2=0
+  JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)   # application autonome : StandaloneApp.cpp
 
 target_link_libraries(Spindeck
   PRIVATE
