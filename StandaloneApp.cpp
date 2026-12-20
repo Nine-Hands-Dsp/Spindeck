@@ -172,7 +172,9 @@ public:
                                                                       true);   // ouvre toutes les entrees MIDI, y compris branchees plus tard
 
         window = std::make_unique<juce::StandaloneFilterWindow> (getApplicationName(), juce::Colour (0xff0d0f13), std::move (holder));
+        window->setTitleBarButtonsRequired (juce::DocumentWindow::allButtons, false);   // Reduire / Agrandir / Fermer comme toute fenetre Windows
         window->setUsingNativeTitleBar (true);
+        window->setResizable (true, false);
         window->setVisible (true);
 
         startTimer (1500);   // la platine peut etre branchee apres le lancement

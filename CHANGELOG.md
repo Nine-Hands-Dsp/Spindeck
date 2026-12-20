@@ -1,5 +1,10 @@
 # Spindeck - historique des modifications
 
+## 1.2.3 (20 déc. 2026)
+- Application autonome : plus de bouton FULL (ni d'entrée Full screen dans le menu) ; la fenêtre a ses boutons Réduire / Agrandir / Fermer comme toute fenêtre Windows, Agrandir met Spindeck en plein écran normalement (l'interface remplit la fenêtre, centrée sur le fond). Dans le DAW, FULL reste.
+- Éditeur du disque : double-clic sur une platine (hors bras) pour ouvrir le vinyle SPOKES de cette platine en grand, comme l'onglet Arrange de SpokeBank : pads A-D à gauche (PULL ALL ONTO THE DIAL), disque au centre avec ses anneaux / tours, rayons numérotés (trait épais = rayon 1) et formes d'onde, anneau joué et tête de lecture de la platine ; à droite le son choisi (durée en rayons et en secondes, gain, coupé / étiré) avec PLAY, ORIGINAL LENGTH, STRETCH, GAIN - / +, REMOVE.
+- Dans l'éditeur du disque : glisser un pad, un morceau de la bibliothèque ou des fichiers sur un rayon ; glisser un son pour le déplacer sur une autre ligne / case (sur un autre son : échange, Alt : copie) ; tirer la ligne blanche de fin pour raccourcir ou allonger (Maj : étirer) ; double-clic ou Espace : écouter ; Suppr ou clic droit : retirer ; ABS / REL, nombre de rayons et d'anneaux en haut ; Échap ou CLOSE pour fermer. Chaque modification met à jour le vinyle de la platine sans l'arrêter.
+
 ## 1.2.2 (20 déc. 2026)
 - Application autonome publiée avec chaque version : Spindeck-Standalone-Windows.zip (Spindeck.exe) et Spindeck-Standalone-macOS.zip (Spindeck.app) dans les Releases GitHub, en plus des VST3.
 - Mise à jour automatique de l'application autonome : au lancement (et par MENU > Check for updates...), Spindeck compare sa version à la dernière publiée sur GitHub ; si elle est plus récente, il propose de la télécharger, se ferme, se remplace et redémarre tout seul (droits administrateur demandés seulement si Spindeck.exe est dans un dossier protégé comme Program Files).
