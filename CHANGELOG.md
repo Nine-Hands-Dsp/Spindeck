@@ -1,5 +1,8 @@
 # Spindeck - historique des modifications
 
+## 1.2.7 (20 déc. 2026)
+- Nom de fabricant « Nine Hands DSP » au lieu de « NINE HANDS | DSP » : REAPER range désormais le plugin dans le dossier « Nine Hands DSP » (il coupait l'ancien nom au « | » et affichait « NINE HANDS »). Les projets existants retrouvent le plugin normalement.
+
 ## 1.2.6 (20 déc. 2026)
 - Application autonome : elle s'ouvre toujours dans une fenêtre Windows normale, avec sa barre de titre (Réduire / Agrandir / Fermer). Un ancien réglage plein écran (de l'époque du bouton FULL) la rouvrait en plein écran sans barre de titre, sans moyen d'en sortir : il est ignoré. Dans le DAW, le plein écran FULL est toujours rouvert comme avant.
 
