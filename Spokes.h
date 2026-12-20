@@ -43,7 +43,7 @@ namespace spin
     {
         int mode = 0;                                 // 0 = ABS, 1 = REL
         int spokes = 12;
-        int lanes = 3;                                // anneaux (ABS) ou tours (REL)
+        int lanes = 6;                                // anneaux (ABS) ou tours (REL) : 6 par vinyle par defaut
         int offsetDeg = 30;                           // decalage de depart (aligne la carte sur la platine)
         int master = 0;                               // 0 = off, 1 = Dynamic -18, 2 = Standard -14, 3 = Loud -10 LUFS
         bool trimSilence = true;                      // chaque son demarre pile sur son rayon

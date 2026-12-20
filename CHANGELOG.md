@@ -1,5 +1,14 @@
 # Spindeck - historique des modifications
 
+## 1.2.4 (20 déc. 2026)
+- Éditeur du disque : la bibliothèque est aussi à gauche, sous les pads (clic = écoute, glisser sur un rayon ou sur les pads, double-clic ou clic droit > Add as pad = nouveau pad).
+- Formes d'onde des sons (platine, éditeur du disque, carte) : forme d'onde complète, les deux alternances, centrée dans le sillon.
+- Menus clic droit au design NINE HANDS | DSP (celui d'Octopus : police Poppins, icônes, en-tête avec pastille) dans tout Spindeck ; Rename... pour renommer un pad (le nom suit sur le disque), et un son posé (éditeur du disque, panneau SPOKES, platine).
+- Curseur de redimensionnement : la double flèche est toujours perpendiculaire à la ligne de fin du son (elle suit le sillon), sur la platine et dans l'éditeur du disque.
+- SPOKES : 6 anneaux (ou tours) par vinyle par défaut (jusqu'à 15 anneaux).
+- Banques de vinyles sous BEAT, pour chaque platine : 8 banques de 4 cases (◀ BANK n ▶), communes aux deux platines et gardées sur l'ordinateur (Documents\NINE HANDS\Spindeck\Vinyls). Clic sur une case = ce vinyle (sons choisis et placés, réglages) part sur la platine, sans l'arrêter si elle joue déjà un vinyle SPOKES ; case vide = y enregistrer le vinyle de la platine (nom demandé) ; clic droit : charger, enregistrer le vinyle de la platine ici, choisir un fichier .spokes, renommer, vider. La case du vinyle chargé est allumée à la couleur de la platine.
+- Étiquette du vinyle personnalisable : clic droit sur le rond central de chaque platine : titre, sous-titre, face, vitesse, masquer le texte, couleur de l'étiquette (nuancier), couleur de la platine par défaut, image importée (PNG / JPG, recadrée dans le rond), retirer l'image, réinitialiser ; gardé avec le projet.
+
 ## 1.2.3 (20 déc. 2026)
 - Application autonome : plus de bouton FULL (ni d'entrée Full screen dans le menu) ; la fenêtre a ses boutons Réduire / Agrandir / Fermer comme toute fenêtre Windows, Agrandir met Spindeck en plein écran normalement (l'interface remplit la fenêtre, centrée sur le fond). Dans le DAW, FULL reste.
 - Éditeur du disque : double-clic sur une platine (hors bras) pour ouvrir le vinyle SPOKES de cette platine en grand, comme l'onglet Arrange de SpokeBank : pads A-D à gauche (PULL ALL ONTO THE DIAL), disque au centre avec ses anneaux / tours, rayons numérotés (trait épais = rayon 1) et formes d'onde, anneau joué et tête de lecture de la platine ; à droite le son choisi (durée en rayons et en secondes, gain, coupé / étiré) avec PLAY, ORIGINAL LENGTH, STRETCH, GAIN - / +, REMOVE.

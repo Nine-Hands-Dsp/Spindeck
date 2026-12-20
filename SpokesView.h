@@ -1,11 +1,56 @@
 #pragma once
+#include <map>
 // Spindeck - SPOKES : dessin des rayons et des formes d'onde (platine, panneau, carte imprimable).
 // Inclus dans PluginEditor.cpp apres les couleurs (col::) et fnt().
 // Un tour = kBins tranches de 2,5 ms. La tranche b est a l'angle offset + b * 360 / kBins (0 = 12 h).
 // ABS : chaque anneau boucle sur lui-meme ; REL : les tours se suivent (un son long deborde sur le tour suivant).
 
+// petite fenetre pour renommer (pad, son)
+inline void spinAskName (const juce::String& title, const juce::String& current, std::function<void (const juce::String&)> done)
+{
+    auto* w = new juce::AlertWindow (title, {}, juce::MessageBoxIconType::NoIcon);
+    w->addTextEditor ("name", current);
+    w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([w, done] (int r)
+    {
+        const auto t = w->getTextEditorContents ("name").trim();
+        if (r == 1 && t.isNotEmpty() && done) done (t);
+    }), true);
+}
+
 namespace spokesview
 {
+    // curseur de redimensionnement : double fleche toujours perpendiculaire a la ligne de fin du son
+    // (la ligne est un rayon a l'angle `a`, 0 = 12 h, sens horaire ; la fleche suit donc le sillon)
+    inline juce::MouseCursor resizeCursor (float a)
+    {
+        static std::map<int, juce::MouseCursor> cache;
+        int key = (int) std::lround (juce::radiansToDegrees (a) / 5.0f) * 5;
+        key = ((key % 180) + 180) % 180;                                   // une double fleche est symetrique
+        auto it = cache.find (key);
+        if (it != cache.end()) return it->second;
+        const int S = 32;
+        juce::Image img (juce::Image::ARGB, S, S, true);
+        {
+            juce::Graphics g (img);
+            const float t = juce::degreesToRadians ((float) key);
+            const juce::Point<float> c (S * 0.5f, S * 0.5f), d (std::cos (t), std::sin (t));   // tangente au cercle
+            const juce::Point<float> n (-d.y, d.x);
+            const float L = 12.0f, head = 6.0f, w = 4.5f;
+            juce::Path p;
+            auto P = [&] (float along, float across) { return c + d * along + n * across; };
+            p.startNewSubPath (P (L, 0));
+            p.lineTo (P (L - head, w)); p.lineTo (P (L - head, 1.3f)); p.lineTo (P (-L + head, 1.3f)); p.lineTo (P (-L + head, w));
+            p.lineTo (P (-L, 0));
+            p.lineTo (P (-L + head, -w)); p.lineTo (P (-L + head, -1.3f)); p.lineTo (P (L - head, -1.3f)); p.lineTo (P (L - head, -w));
+            p.closeSubPath();
+            g.setColour (juce::Colours::black); g.strokePath (p, juce::PathStrokeType (2.2f, juce::PathStrokeType::mitered));
+            g.setColour (juce::Colours::white); g.fillPath (p);
+        }
+        return cache.emplace (key, juce::MouseCursor (img, S / 2, S / 2)).first->second;
+    }
+
     constexpr int kBins = 720;                      // 1,8 s / 720 = 2,5 ms par tranche (la forme d'onde reelle)
 
     // couleurs lisibles par les daltoniens (Okabe-Ito)
@@ -145,8 +190,8 @@ namespace spokesview
             for (int L = 0; L < m.lanes; ++L)
             {
                 const int band = single ? 0 : L;
-                // comme sur la carte SpokeBank : l'onde part du bord interieur du sillon et monte vers l'exterieur
-                const float rBase = rOut - (band + 1) * bw + bw * 0.06f, hw = bw * 0.88f;
+                // forme d'onde complete (les deux alternances), centree dans le sillon
+                const float rm = rOut - (band + 0.5f) * bw, hw = bw * 0.45f;
                 const float r1 = rOut - band * bw, r0 = r1 - bw;
                 int b = 0;
                 while (b < kBins)
@@ -164,10 +209,10 @@ namespace spokesview
                     for (int i = b; i <= last; ++i)
                     {
                         const float a = shape (m.wave[(size_t) (L * kBins + juce::jmin (i, kBins - 1))]) * hw;
-                        auto q = pt (i, rBase + a);
+                        auto q = pt (i, rm + a);
                         if (i == b) p.startNewSubPath (q); else p.lineTo (q);
                     }
-                    for (int i = last; i >= b; --i) p.lineTo (pt (i, rBase));     // retour le long du bord interieur du sillon
+                    for (int i = last; i >= b; --i) p.lineTo (pt (i, rm - shape (m.wave[(size_t) (L * kBins + i)]) * hw));   // alternance negative
                     p.closeSubPath();
                     juce::Path sec;                                     // secteur du son (fond clair et contour)
                     if (own >= 0)
