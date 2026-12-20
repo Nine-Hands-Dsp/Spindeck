@@ -24,6 +24,13 @@ void SpokeProject::setChop (int lane, int spoke, const juce::String& path, doubl
     for (auto& s : slots) if (s.lane == lane && s.spoke == spoke) { s.startSec = juce::jmax (0.0, s0); s.endSec = juce::jmax (s.startSec, s1); s.label = label; }
 }
 
+void SpokeProject::placePad (int lane, int spoke, const SpokePad& p)
+{
+    if (p.endSec > p.startSec) setChop (lane, spoke, p.path, p.startSec, p.endSec, p.label);
+    else { set (lane, spoke, p.path); for (auto& s : slots) if (s.lane == lane && s.spoke == spoke) s.label = p.label; }
+    for (auto& s : slots) if (s.lane == lane && s.spoke == spoke) s.stems = p.stems;
+}
+
 void SpokeProject::clear (int lane, int spoke)
 {
     slots.erase (std::remove_if (slots.begin(), slots.end(), [&] (const SpokeSlot& s) { return s.lane == lane && s.spoke == spoke; }), slots.end());
@@ -80,8 +87,21 @@ juce::ValueTree SpokeProject::toTree() const
         if (s.lengthSpokes > 0) { c.setProperty ("len", (double) s.lengthSpokes, nullptr); c.setProperty ("st", s.stretch, nullptr); }
         if (s.isChop()) { c.setProperty ("s0", s.startSec, nullptr); c.setProperty ("s1", s.endSec, nullptr); }
         if (s.label.isNotEmpty()) c.setProperty ("name", s.label, nullptr);
+        if (s.stems != 0) c.setProperty ("stems", s.stems, nullptr);
         v.appendChild (c, nullptr);
     }
+    for (int b = 0; b < kPadBanks; ++b)
+        for (auto& pd : pads[b])
+        {
+            juce::ValueTree c ("PAD");
+            c.setProperty ("bank", b, nullptr);
+            c.setProperty ("p", pd.path, nullptr);
+            c.setProperty ("name", pd.label, nullptr);
+            c.setProperty ("s0", pd.startSec, nullptr);
+            c.setProperty ("s1", pd.endSec, nullptr);
+            if (pd.stems != 0) c.setProperty ("stems", pd.stems, nullptr);
+            v.appendChild (c, nullptr);
+        }
     return v;
 }
 
@@ -104,7 +124,16 @@ SpokeProject SpokeProject::fromTree (const juce::ValueTree& v)
             s.lengthSpokes = (float) (double) c.getProperty ("len", 0.0); s.stretch = (bool) c.getProperty ("st", false);
             s.startSec = (double) c.getProperty ("s0", 0.0); s.endSec = (double) c.getProperty ("s1", 0.0);
             s.label = c.getProperty ("name").toString();
+            s.stems = (int) c.getProperty ("stems", 0);
             p.slots.push_back (s);
+        }
+        else if (c.hasType ("PAD"))
+        {
+            SpokePad pd;
+            pd.path = c.getProperty ("p").toString(); pd.label = c.getProperty ("name").toString();
+            pd.startSec = (double) c.getProperty ("s0", 0.0); pd.endSec = (double) c.getProperty ("s1", 0.0);
+            pd.stems = (int) c.getProperty ("stems", 0);
+            p.pads[juce::jlimit (0, kPadBanks - 1, (int) c.getProperty ("bank", 0))].push_back (pd);
         }
     p.dropOutside();
     return p;
@@ -143,6 +172,66 @@ juce::String spokeLabel (const juce::String& path)
 {
     auto n = juce::File (path).getFileNameWithoutExtension().replaceCharacter ('_', ' ').trim();
     return n.length() > 18 ? n.substring (0, 17) + "." : n;
+}
+
+//==============================================================================
+// separation grossiere (basses / voix / instruments)
+void StemSplitter::prepare (double sr)
+{
+    juce::dsp::ProcessSpec spec { sr, 512, 2 };
+    for (auto* f : { &x150, &x250, &x4k }) f->prepare (spec);
+    x150.setCutoffFrequency (150.0f); x250.setCutoffFrequency (250.0f); x4k.setCutoffFrequency (4000.0f);
+    reset();
+}
+void StemSplitter::reset()
+{
+    for (auto* f : { &x150, &x250, &x4k }) f->reset();
+}
+// basses < 150 Hz ; voix = centre (milieu stereo) 250 Hz - 4 kHz ; instruments = tout le reste
+void StemSplitter::process (float& l, float& r, int mask) noexcept
+{
+    if (mask == 0) return;
+    float lowL, hiL, lowR, hiR, aL, bL, aR, bR, mL, tL, mR, tR;
+    x150.processSample (0, l, lowL, hiL); x150.processSample (1, r, lowR, hiR);
+    x250.processSample (0, hiL, aL, bL);  x250.processSample (1, hiR, aR, bR);
+    x4k.processSample (0, bL, mL, tL);    x4k.processSample (1, bR, mR, tR);
+    const float voc = 0.5f * (mL + mR);
+    const float il = aL + (mL - voc) + tL, ir = aR + (mR - voc) + tR;
+    const float kv = (mask & 1) ? 0.0f : 1.0f, ki = (mask & 2) ? 0.0f : 1.0f, kb = (mask & 4) ? 0.0f : 1.0f;
+    l = kb * lowL + kv * voc + ki * il;
+    r = kb * lowR + kv * voc + ki * ir;
+}
+void applyStems (juce::AudioBuffer<float>& b, double sr, int mask)
+{
+    if (mask == 0 || b.getNumChannels() < 2) return;
+    StemSplitter s; s.prepare (sr);
+    float* L = b.getWritePointer (0); float* R = b.getWritePointer (1);
+    for (int i = 0; i < b.getNumSamples(); ++i) s.process (L[i], R[i], mask);
+}
+
+// attaques : la crete monte nettement au-dessus de la moyenne recente ; 80 ms minimum entre deux coupes
+std::vector<double> autoCutOnsets (const std::vector<float>& pk, double hop)
+{
+    std::vector<double> out;
+    if (pk.empty() || hop <= 0) return out;
+    float mx = 0; for (float v : pk) mx = std::max (mx, v);
+    const float floorLvl = mx * 0.06f;
+    const int win = juce::jmax (4, (int) (0.12 / hop)), gap = juce::jmax (1, (int) (0.08 / hop));
+    int last = -gap;
+    double avg = pk[0];
+    for (int i = 1; i < (int) pk.size(); ++i)
+    {
+        const float v = pk[(size_t) i];
+        if (v > floorLvl && v > avg * 1.9 + mx * 0.02 && v > pk[(size_t) i - 1] && i - last >= gap)
+        {
+            int a = i;                                             // recule jusqu'au pied de l'attaque
+            while (a > 0 && pk[(size_t) a - 1] < pk[(size_t) a] && pk[(size_t) a - 1] > avg * 0.9) --a;
+            out.push_back (a * hop);
+            last = i;
+        }
+        avg += (v - avg) / win;
+    }
+    return out;
 }
 
 //==============================================================================
@@ -244,6 +333,7 @@ namespace
         in.clear();
         r->read (&in, 0, maxIn, from, true, r->numChannels > 1);
         if (r->numChannels == 1) in.copyFrom (1, 0, in, 0, 0, maxIn);
+        if (sl.stems != 0) applyStems (in, r->sampleRate, sl.stems);
 
         int start = 0;
         if (trim)

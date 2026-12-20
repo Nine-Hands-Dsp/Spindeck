@@ -9,6 +9,7 @@
 // La construction donne une piste chargee sur la platine, un .wav (pour un DVS) et la carte imprimable (.png).
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_data_structures/juce_data_structures.h>
+#include <juce_dsp/juce_dsp.h>
 #include "Track.h"
 
 namespace spin
@@ -26,8 +27,18 @@ namespace spin
         bool stretch = false;                         // etire / compresse toujours (la hauteur suit, comme un disque accelere ou ralenti)
         double startSec = 0.0, endSec = 0.0;          // morceau choisi dans le fichier (chop) ; 0 / 0 = tout le fichier
         juce::String label;                           // nom affiche (vide = nom du fichier)
+        int stems = 0;                                // separation grossiere : 1 = voix coupee, 2 = instruments coupes, 4 = basses coupees
         bool isChop() const { return endSec > startSec; }
     };
+
+    // pad : un morceau coupe dans un long fichier (ou un son entier), pret a poser sur un rayon
+    struct SpokePad
+    {
+        juce::String path, label;
+        double startSec = 0.0, endSec = 0.0;
+        int stems = 0;
+    };
+    constexpr int kPadBanks = 4;                      // banques A, B, C, D (gardees avec le projet)
 
     struct SpokeProject
     {
@@ -38,6 +49,8 @@ namespace spin
         int master = 0;                               // 0 = off, 1 = Dynamic -18, 2 = Standard -14, 3 = Loud -10 LUFS
         bool trimSilence = true;                      // chaque son demarre pile sur son rayon
         std::vector<SpokeSlot> slots;
+        std::vector<SpokePad> pads[kPadBanks];
+        void placePad (int lane, int spoke, const SpokePad& p);
 
         const SpokeSlot* find (int lane, int spoke) const;
         void set (int lane, int spoke, const juce::String& path);
@@ -70,6 +83,22 @@ namespace spin
     bool exportSpokesWav (const SpokeProject& p, const SpokeResult& r, const juce::File& wav, int repeats = 16);
 
     float measureLufs (const juce::AudioBuffer<float>& b, double sr);
+
+    // separation grossiere en trois parts (basses < 150 Hz, voix = centre 250 Hz - 4 kHz, instruments = le reste) ;
+    // les trois parts additionnees redonnent exactement le son d'origine. C'est une approximation, pas une vraie separation.
+    struct StemSplitter
+    {
+        void prepare (double sr);
+        void reset();
+        void process (float& l, float& r, int muteMask) noexcept;   // 1 voix, 2 instruments, 4 basses
+    private:
+        // filtres Linkwitz-Riley : les bandes additionnees redonnent le meme niveau partout
+        juce::dsp::LinkwitzRileyFilter<float> x150, x250, x4k;
+    };
+    void applyStems (juce::AudioBuffer<float>& b, double sr, int muteMask);
+
+    // decoupe automatique : debuts des sons (attaques) trouves dans la courbe de crete (une valeur par `hopSec`)
+    std::vector<double> autoCutOnsets (const std::vector<float>& peaks, double hopSec);
     float truePeakDb (const juce::AudioBuffer<float>& b);
 
     // nom court d'un son pour la carte

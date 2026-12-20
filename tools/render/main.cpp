@@ -392,6 +392,32 @@ int main (int argc, char** argv)
             std::cout << "vinyl file: save=" << sv << " load=" << ld << " slots=" << back.slots.size() << "/" << P.slots.size()
                       << " chop " << (c ? c->startSec : -1) << "-" << (c ? c->endSec : -1) << " len " << (P.find (0, 0) ? P.find (0, 0)->lengthSpokes : -1) << std::endl;
             proc->chopSource = juce::File (full);
+
+            // pads (banque A), decoupe auto, separation grossiere
+            for (int i = 0; i < 6; ++i)
+            {
+                spin::SpokePad pd; pd.path = full; pd.startSec = 30.0 + i * 0.4838; pd.endSec = pd.startSec + 0.3; pd.label = "Groove cut " + juce::String (i + 1);
+                pd.stems = i == 5 ? 4 : 0;
+                P.pads[0].push_back (pd);
+            }
+            spin::SpokePad whole; whole.path = ahh; whole.label = "Ahh"; P.pads[1].push_back (whole);
+            {
+                std::unique_ptr<juce::AudioFormatReader> rd (proc->audioFormats().createReaderFor (juce::File (full)));
+                juce::AudioBuffer<float> b (2, 44100 * 4);
+                rd->read (&b, 0, b.getNumSamples(), 44100 * 10, true, true);
+                std::vector<float> pk;
+                for (int i = 0; i < b.getNumSamples(); i += 256) pk.push_back (b.getMagnitude (0, i, 256));
+                const auto on = spin::autoCutOnsets (pk, 256.0 / 44100.0);
+                juce::AudioBuffer<float> c; c.makeCopyOf (b);
+                spin::applyStems (c, 44100.0, 7);
+                juce::AudioBuffer<float> lowOff; lowOff.makeCopyOf (b);
+                spin::applyStems (lowOff, 44100.0, 4);
+                std::cout << "auto-cut: " << on.size() << " onsets in 4 s at 124 BPM (about 8 beats)  stems all-muted rms=" << c.getRMSLevel (0, 0, c.getNumSamples())
+                          << " / " << b.getRMSLevel (0, 0, b.getNumSamples()) << "  low-muted rms=" << lowOff.getRMSLevel (0, 0, lowOff.getNumSamples()) << std::endl;
+            }
+            spin::saveSpokesFile (P, vf);
+            spin::SpokeProject back2; spin::loadSpokesFile (back2, vf);
+            std::cout << "pads saved: A=" << back2.pads[0].size() << " B=" << back2.pads[1].size() << " stems=" << back2.pads[0][5].stems << std::endl;
         }
 
         // interface : platines SPOKES puis panneau
