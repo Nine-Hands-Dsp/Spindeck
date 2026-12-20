@@ -1,5 +1,9 @@
 # Spindeck - historique des modifications
 
+## 1.2.2 (20 déc. 2026)
+- Application autonome publiée avec chaque version : Spindeck-Standalone-Windows.zip (Spindeck.exe) et Spindeck-Standalone-macOS.zip (Spindeck.app) dans les Releases GitHub, en plus des VST3.
+- Mise à jour automatique de l'application autonome : au lancement (et par MENU > Check for updates...), Spindeck compare sa version à la dernière publiée sur GitHub ; si elle est plus récente, il propose de la télécharger, se ferme, se remplace et redémarre tout seul (droits administrateur demandés seulement si Spindeck.exe est dans un dossier protégé comme Program Files).
+
 ## 1.2.1 (20 déc. 2026)
 - SPOKES : le fader de pitch n'a plus d'effet sur une piste SPOKES (on compte une distance sur le disque, pas un temps), comme dans SpokeBank.
 - Formes d'onde des sons sur le vinyle, dans l'aperçu et sur la carte : l'onde part du bord intérieur du sillon et monte vers l'extérieur, chaque son a son secteur teinté et cerclé (style SpokeBank) ; la carte .png est maintenant sur fond papier clair pour l'impression.

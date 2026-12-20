@@ -20,6 +20,11 @@ jobs:
         with:
           name: Spindeck-VST3-Windows
           path: build/Spindeck_artefacts/Release/VST3/
+      - name: Upload Standalone (Spindeck.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Spindeck-Standalone-Windows
+          path: build/Spindeck_artefacts/Release/Standalone/Spindeck.exe
 
   build-macos:
     runs-on: ${{ inputs.mac_runner || 'macos-15' }}   # Mac Apple Silicon par defaut (binaire universel) ; mac-retry.yml relance sur macos-15-intel si aucune machine n'est prise
@@ -42,10 +47,23 @@ jobs:
             ditto -c -k --sequesterRsrc --keepParent "$b" "dist/$(basename "$b")-macOS.zip"
           done
           ls -la dist
+          # application autonome Spindeck.app
+          mkdir -p dist-app
+          for a in build/Spindeck_artefacts/Release/Standalone/*.app build/Spindeck_artefacts/Standalone/*.app; do
+            [ -e "$a" ] || continue
+            xattr -cr "$a"
+            codesign --force --deep --sign - "$a"
+            ditto -c -k --sequesterRsrc --keepParent "$a" "dist-app/Spindeck-Standalone-macOS.zip"
+          done
+          ls -la dist-app
       - uses: actions/upload-artifact@v4
         with:
           name: Spindeck-macOS-VST3-AU
           path: dist/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Spindeck-Standalone-macOS
+          path: dist-app/*.zip
 
   # Publie la version (tag v<VERSION de CMakeLists>) en Release GitHub, fichiers a nom fixe :
   # les boutons du README (.../releases/latest/download/Spindeck-VST3-<OS>.zip) suivent chaque version.
@@ -66,6 +84,10 @@ jobs:
         with:
           name: Spindeck-VST3-Windows
           path: dist/win
+      - uses: actions/download-artifact@v4
+        with:
+          name: Spindeck-Standalone-Windows
+          path: dist/winapp
       - name: Archives
         run: |
           pack() {
@@ -76,6 +98,7 @@ jobs:
             else (cd "$src" && zip -r -q -y "$out" .); fi
           }
           pack dist/win "Spindeck-VST3-Windows.zip" ""
+          pack dist/winapp "Spindeck-Standalone-Windows.zip" ""
           ls -l *.zip
       - name: Notice
         run: |
@@ -87,7 +110,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v${{ steps.v.outputs.version }}"
-          FILES="Spindeck-VST3-Windows.zip"
+          FILES="Spindeck-VST3-Windows.zip Spindeck-Standalone-Windows.zip"
           [ -f Spindeck-Notice.pdf ] && FILES="$FILES Spindeck-Notice.pdf"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $FILES --clobber
@@ -114,6 +137,14 @@ jobs:
         with:
           name: Spindeck-macOS-VST3-AU
           path: dist/mac
+      - uses: actions/download-artifact@v4
+        with:
+          name: Spindeck-Standalone-Windows
+          path: dist/winapp
+      - uses: actions/download-artifact@v4
+        with:
+          name: Spindeck-Standalone-macOS
+          path: dist/macapp
       - name: Archives
         run: |
           pack() {
@@ -125,6 +156,8 @@ jobs:
           }
           pack dist/win "Spindeck-VST3-Windows.zip" ""
           pack dist/mac "Spindeck-VST3-macOS.zip" ""
+          pack dist/winapp "Spindeck-Standalone-Windows.zip" ""
+          pack dist/macapp "Spindeck-Standalone-macOS.zip" ""
           ls -l *.zip
       - name: Notice
         run: |
@@ -136,7 +169,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v${{ steps.v.outputs.version }}"
-          FILES="Spindeck-VST3-Windows.zip Spindeck-VST3-macOS.zip"
+          FILES="Spindeck-VST3-Windows.zip Spindeck-VST3-macOS.zip Spindeck-Standalone-Windows.zip Spindeck-Standalone-macOS.zip"
           [ -f Spindeck-Notice.pdf ] && FILES="$FILES Spindeck-Notice.pdf"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $FILES --clobber

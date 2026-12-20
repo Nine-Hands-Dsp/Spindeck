@@ -3159,6 +3159,9 @@ private:
 
 #include "SpokesPanel.h"
 
+// mise a jour de l'application autonome (rempli par StandaloneApp.cpp ; vide dans le VST3)
+std::function<void (bool)> spinCheckForUpdates;
+
 // carte imprimable d'une piste SPOKES (aussi utilisee par l'outil de verification)
 juce::Image spinRenderSpokeMap (const spin::Track& t, const juce::String& title) { return spokesview::renderMap (spokesview::Map::fromTrack (t), title); }
 
@@ -3325,6 +3328,7 @@ juce::PopupMenu SpinContent::buildMenu()
     const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
     if (standalone)     // application autonome : carte son et MIDI choisis ici ; la pre-ecoute est melangee au master
         m.addItem (18, "Audio / MIDI settings...");
+        if (standalone) m.addItem (19, "Check for updates...");
     else
     {
         m.addSubMenu ("Preview output", pout);
@@ -3418,6 +3422,7 @@ void SpinContent::showMenu()
                 if (auto* h = juce::StandalonePluginHolder::getInstance()) h->showAudioSettingsDialog();
                #endif
                 break;
+            case 19: if (spinCheckForUpdates) spinCheckForUpdates (true); break;   // application autonome : mise a jour GitHub
             case 17:
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Spindeck in Reaper",
                     "1. Insert Spindeck on a track (it is an instrument).\n"
