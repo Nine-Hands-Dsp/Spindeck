@@ -37,8 +37,12 @@ if errorlevel 1 goto :fail
 set "OUT=%~dp0build\Spindeck_artefacts\Release\VST3\Spindeck.vst3"
 if exist "%~dp0dist\Spindeck.vst3" rmdir /S /Q "%~dp0dist\Spindeck.vst3"
 xcopy /E /I /Y /Q "%OUT%" "%~dp0dist\Spindeck.vst3" >nul
+rem application autonome (sans Reaper)
+set "EXE=%~dp0build\Spindeck_artefacts\Release\Standalone\Spindeck.exe"
+if exist "%EXE%" copy /Y "%EXE%" "%~dp0dist\Spindeck.exe" >nul
 echo.
 echo Compilation terminee : "%~dp0dist\Spindeck.vst3"
+if exist "%~dp0dist\Spindeck.exe" echo Application autonome  : "%~dp0dist\Spindeck.exe"
 
 if /I not "%~1"=="install" goto :done
 echo.

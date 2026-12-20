@@ -33,6 +33,8 @@ static void writeTestTrack (const juce::File& f, double bpm, double seconds, dou
     if (w) { os.release(); w->writeFromAudioSampleBuffer (b, 0, n); }
 }
 
+extern int gLayout;
+juce::Image spinRenderSpokeMap (const spin::Track& t, const juce::String& title);
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -222,6 +224,210 @@ int main (int argc, char** argv)
         fa.deleteFile();
         if (auto os = fa.createOutputStream()) png.writeImageToStream (armz, *os);
     }
+    // maquettes : 4 dispositions avec platines agrandies
+    for (int v = 2; v <= 2; ++v)
+    {
+        gLayout = v;
+        proc->theme = 0;
+        proc->libraryToggle = false;
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc->createEditor());
+        ed->setSize (1600, 900);
+        for (int i = 0; i < 12; ++i) { run (4); mm->runDispatchLoopUntil (40); }
+        juce::PNGImageFormat png;
+        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        auto f = out.getChildFile ("layout_" + juce::String (v) + ".png");
+        f.deleteFile();
+        if (auto os = f.createOutputStream()) png.writeImageToStream (img, *os);
+        if (v == 2)
+        {
+            proc->libraryToggle = true;
+            for (int i = 0; i < 6; ++i) { run (2); mm->runDispatchLoopUntil (40); }
+            auto li = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            auto fl = out.getChildFile ("layout_library.png");
+            fl.deleteFile();
+            if (auto os = fl.createOutputStream()) png.writeImageToStream (li, *os);
+            proc->libraryToggle = false;
+        }
+    }
+    gLayout = 2;
+
+    // --- SPOKES : outils de scratch facon SpokeBank
+    {
+        auto snd = out.getChildFile ("sounds"); snd.createDirectory();
+        auto mk = [&] (const juce::String& name, double sec, float f0, bool noise)
+        {
+            juce::AudioBuffer<float> b (2, (int) (sec * 44100) + 4410);
+            b.clear();
+            juce::Random rnd (7);
+            for (int i = 4410; i < b.getNumSamples(); ++i)        // 0,1 s de silence en tete (retire par TRIM)
+            {
+                const double t = (i - 4410) / 44100.0;
+                // sons proches de vrais samples : syllabes, vibrato, attaques
+                const double syl = 0.55 + 0.45 * std::sin (2 * M_PI * (noise ? 9.0 : 5.5) * t);
+                const float env = (float) (std::exp (-t * (noise ? 4.0 : 1.2)) * (1.0 - std::exp (-t * 300.0)) * syl);
+                const double vib = f0 * (1.0 + 0.01 * std::sin (2 * M_PI * 6.0 * t));
+                float v = noise ? (rnd.nextFloat() * 2 - 1) * 0.6f * env
+                                : (float) ((std::sin (2 * M_PI * vib * t) + 0.5 * std::sin (4 * M_PI * vib * t) + 0.25 * std::sin (6 * M_PI * vib * t)) * 0.4 * env);
+                if (! noise && f0 < 100) v = (float) (std::sin (2 * M_PI * (f0 + 150 * std::exp (-t * 30)) * t) * std::exp (-t * 18) * 0.9);   // kick
+                b.setSample (0, i, v); b.setSample (1, i, v);
+            }
+            auto f = snd.getChildFile (name + ".wav"); f.deleteFile();
+            std::unique_ptr<juce::OutputStream> os (f.createOutputStream().release());
+            juce::WavAudioFormat wf;
+            auto w = wf.createWriterFor (os, juce::AudioFormatWriterOptions{}.withSampleRate (44100).withNumChannels (2).withBitsPerSample (16));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            return f.getFullPathName();
+        };
+        const auto ahh = mk ("Ahh", 0.45, 440, false), fresh = mk ("Fresh", 0.30, 0, true), kick = mk ("Kick", 0.12, 60, false),
+                   horn = mk ("Horn stab", 0.9, 330, false), pad = mk ("Long pad", 2.6, 220, false);
+
+        // arret des platines
+        for (int d = 0; d < 2; ++d) if (proc->view[d].playing.load()) { proc->post (d, spin::cmdPlay); }
+        run (40);
+        auto& A = proc->spokes[0];
+        A = {}; A.mode = 0; A.spokes = 12; A.lanes = 3; A.offsetDeg = 30; A.master = 2;
+        A.set (0, 0, ahh); A.set (0, 3, fresh); A.set (0, 6, ahh); A.set (0, 9, kick);
+        A.set (1, 0, horn); A.set (1, 6, fresh);
+        A.set (2, 0, pad); A.set (2, 8, kick);
+        proc->buildSpokes (0);
+        for (int i = 0; i < 400 && ! proc->isSpokeTrack (0); ++i) { mm->runDispatchLoopUntil (30); }
+        run (2);
+        auto t = proc->track (0);
+        const double turn = t ? t->turnFrames : 0;
+        std::cout << "spokes ABS: built=" << (t != nullptr) << " frames=" << (t ? t->numFrames : 0) << " turn=" << turn
+                  << " report=" << proc->spokeReport (0) << std::endl;
+        // lecture 5 s : la tete reste dans l'anneau 1
+        proc->post (0, spin::cmdPlay); run (2);
+        double mn = 1e18, mx = -1;
+        for (int b = 0; b < 860; ++b) { run (1); const double p = proc->view[0].pos.load(); mn = std::min (mn, p); mx = std::max (mx, p); }
+        std::cout << "ABS ring1 5 s: pos range " << mn << " .. " << mx << " (turn " << turn << ") ok=" << (mn >= 0 && mx < turn) << std::endl;
+        // RING + (bouton PITCH +) : anneau 2, meme phase
+        const double before = std::fmod (proc->view[0].pos.load(), turn);
+        proc->post (0, spin::cmdPitchUp); run (3);
+        const double after = proc->view[0].pos.load();
+        std::cout << "ring+ : lane=" << proc->view[0].lane.load() << " pos=" << after << " in ring2=" << (after >= turn && after < 2 * turn)
+                  << " phase drift=" << (std::fmod (after, turn) - before) / 44.1 << " ms" << std::endl;
+        mn = 1e18; mx = -1;
+        for (int b = 0; b < 600; ++b) { run (1); const double p = proc->view[0].pos.load(); mn = std::min (mn, p); mx = std::max (mx, p); }
+        std::cout << "ABS ring2: " << mn << " .. " << mx << " ok=" << (mn >= turn && mx < 2 * turn) << std::endl;
+        // scratch arriere au jog : jamais hors de l'anneau
+        proc->post (0, spin::cmdTouchDown);
+        for (int k = 0; k < 60; ++k) { proc->post (0, spin::cmdTicks, -20.0); run (2); }
+        mn = 1e18; mx = -1;
+        for (int b = 0; b < 100; ++b) { run (1); const double p = proc->view[0].pos.load(); mn = std::min (mn, p); mx = std::max (mx, p); }
+        proc->post (0, spin::cmdTouchUp); run (2);
+        std::cout << "ABS scratch back: " << mn << " .. " << mx << " ok=" << (mn >= turn && mx < 2 * turn) << std::endl;
+
+        // REL sur la platine B
+        auto& B = proc->spokes[1];
+        B = {}; B.mode = 1; B.spokes = 8; B.lanes = 6; B.offsetDeg = 0;
+        B.set (0, 0, ahh); B.set (0, 4, fresh); B.set (1, 0, horn); B.set (2, 0, kick); B.set (2, 2, kick); B.set (2, 4, ahh);
+        B.set (3, 0, pad); B.set (5, 0, fresh);
+        proc->buildSpokes (1);
+        for (int i = 0; i < 400 && ! proc->isSpokeTrack (1); ++i) { mm->runDispatchLoopUntil (30); }
+        run (2);
+        auto tb = proc->track (1);
+        std::cout << "spokes REL: frames=" << (tb ? tb->numFrames : 0) << " (6 turns = " << 6 * 79380 << ") " << proc->spokeReport (1) << std::endl;
+        proc->post (1, spin::cmdPlay); run (2);
+        proc->post (1, spin::cmdLaneSet, 3); run (4);
+        std::cout << "REL jump turn 4: lane=" << proc->view[1].lane.load() << " pos=" << proc->view[1].pos.load() / 79380.0 << " turns" << std::endl;
+        proc->post (1, spin::cmdPitchDown); run (4);
+        std::cout << "REL turn - : lane=" << proc->view[1].lane.load() << std::endl;
+        run (200);
+
+        // export .wav + carte
+        auto r = proc->spokeResult (0);
+        auto wav = out.getChildFile ("spokes_abs.wav");
+        const bool ok = r && spin::exportSpokesWav (proc->spokes[0], *r, wav);
+        std::unique_ptr<juce::AudioFormatReader> rd (proc->audioFormats().createReaderFor (wav));
+        std::cout << "export wav ok=" << ok << " length=" << (rd ? rd->lengthInSamples / 44100.0 : 0) << " s (3 rings x 16 turns = " << 3 * 16 * 1.8 << ")" << std::endl;
+        juce::PNGImageFormat png;
+        for (int d = 0; d < 2; ++d)
+        {
+            auto img = spinRenderSpokeMap (*proc->track (d), d == 0 ? "Spokes ABS demo" : "Spokes REL routine");
+            auto f = out.getChildFile (d == 0 ? "spokes_map_abs.png" : "spokes_map_rel.png"); f.deleteFile();
+            if (auto os = f.createOutputStream()) png.writeImageToStream (img, *os);
+        }
+
+        // reglage sur le disque pendant la lecture : la platine continue a la meme place
+        {
+            const double before = proc->view[0].pos.load();
+            const bool wasPlaying = proc->view[0].playing.load();
+            const int id0 = proc->track (0)->id;
+            proc->spokes[0].setLength (0, 0, 1.5f, false);       // Ahh coupe a 1,5 rayon
+            proc->spokes[0].setLength (0, 6, 5.0f, true);        // Ahh etire sur 5 rayons
+            proc->buildSpokes (0, true);
+            for (int i = 0; i < 400 && proc->track (0)->id == id0; ++i) { run (1); mm->runDispatchLoopUntil (5); }
+            run (2);
+            auto t2 = proc->track (0);
+            std::cout << "hot rebuild: playing " << wasPlaying << "->" << proc->view[0].playing.load() << " pos " << before << " -> " << proc->view[0].pos.load()
+                      << "  spans " << t2->spokeSpan[0] << " / " << t2->spokeSpan[6] << " (1.5 / 5)" << std::endl;
+            // bras pose sur l'anneau 3, meme angle
+            const double ph = std::fmod (proc->view[0].pos.load(), turn);
+            proc->post (0, spin::cmdLaneDrop, 2); run (3);
+            std::cout << "arm drop ring 3: lane=" << proc->view[0].lane.load() << " phase " << ph << " -> " << std::fmod (proc->view[0].pos.load(), turn) << std::endl;
+            proc->post (1, spin::cmdLaneDrop, 4); run (4);
+            std::cout << "REL arm drop turn 5: lane=" << proc->view[1].lane.load() << std::endl;
+            proc->post (0, spin::cmdLaneDrop, 1); run (3);
+        }
+
+        // chops pris dans un morceau complet, deplacement d'un son, vinyle enregistre puis rouvert
+        {
+            const auto full = music.getChildFile ("Nine Hands - Groove 124.wav").getFullPathName();
+            auto& P = proc->spokes[0];
+            P.setChop (0, 4, full, 10.0, 10.35, "Groove 0:10.0");
+            P.setChop (2, 3, full, 21.5, 21.8, "Groove 0:21.5");
+            const bool mv = P.move (0, 9, 1, 9, false);                 // Kick : anneau 1 -> anneau 2
+            proc->spokeResult (0);
+            proc->buildSpokes (0, true);
+            const int id0 = proc->track (0)->id;
+            for (int i = 0; i < 400 && proc->track (0)->id == id0; ++i) { run (1); mm->runDispatchLoopUntil (5); }
+            auto t3 = proc->track (0);
+            std::cout << "chops: move=" << mv << " R1/5 '" << t3->spokeNames[4] << "' span " << t3->spokeNames.size() << " kick now R2/10 '" << t3->spokeNames[12 + 9] << "'" << std::endl;
+            auto vf = out.getChildFile ("test.spokes");
+            const bool sv = spin::saveSpokesFile (P, vf);
+            spin::SpokeProject back;
+            const bool ld = spin::loadSpokesFile (back, vf);
+            const auto* c = back.find (2, 3);
+            std::cout << "vinyl file: save=" << sv << " load=" << ld << " slots=" << back.slots.size() << "/" << P.slots.size()
+                      << " chop " << (c ? c->startSec : -1) << "-" << (c ? c->endSec : -1) << " len " << (P.find (0, 0) ? P.find (0, 0)->lengthSpokes : -1) << std::endl;
+            proc->chopSource = juce::File (full);
+        }
+
+        // interface : platines SPOKES puis panneau
+        proc->theme = 0;
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc->createEditor());
+        ed->setSize (1600, 900);
+        for (int i = 0; i < 10; ++i) { run (4); mm->runDispatchLoopUntil (40); }
+        auto snap = [&] (const juce::String& n, juce::Rectangle<int> r, float sc)
+        {
+            auto img = ed->createComponentSnapshot (r, true, sc);
+            auto f = out.getChildFile (n); f.deleteFile();
+            if (auto os = f.createOutputStream()) png.writeImageToStream (img, *os);
+        };
+        snap ("spokes_decks.png", ed->getLocalBounds(), 1.0f);
+        snap ("spokes_deck_zoom.png", { 12, 300, 640, 600 }, 2.0f);
+        snap ("lift_zoom.png", { 380, 560, 230, 200 }, 4.0f);
+        proc->spokesToggle = true;
+        for (int i = 0; i < 6; ++i) { run (2); mm->runDispatchLoopUntil (40); }
+        snap ("spokes_panel.png", ed->getLocalBounds(), 1.0f);
+        proc->spokesDeck = 1;
+        for (int i = 0; i < 6; ++i) { run (2); mm->runDispatchLoopUntil (40); }
+        snap ("spokes_panel_rel.png", ed->getLocalBounds(), 1.0f);
+        proc->spokesToggle = false; proc->spokesDeck = 0;
+        for (int i = 0; i < 4; ++i) { run (2); mm->runDispatchLoopUntil (40); }
+
+        // projet sauvegarde puis rouvert : la piste SPOKES est reconstruite
+        juce::MemoryBlock st;
+        proc->getStateInformation (st);
+        auto q = std::make_unique<SpinProcessor>();
+        q->prepareToPlay (44100.0, 256);
+        q->setStateInformation (st.getData(), (int) st.getSize());
+        for (int i = 0; i < 400 && ! (q->isSpokeTrack (0) && q->isSpokeTrack (1)); ++i) mm->runDispatchLoopUntil (30);
+        std::cout << "state restore: A spokes=" << q->isSpokeTrack (0) << " slots=" << q->spokes[0].slots.size()
+                  << "  B spokes=" << q->isSpokeTrack (1) << " mode=" << q->spokes[1].mode << std::endl;
+    }
+
     // animation : 36 images de la platine A en lecture (1/30 s entre deux images)
     {
         proc->theme = 0;

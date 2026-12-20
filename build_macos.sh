@@ -12,6 +12,7 @@ A=build/Spindeck_artefacts/Release
 rm -rf dist && mkdir -p dist
 cp -R "$A/VST3/Spindeck.vst3" dist/
 cp -R "$A/AU/Spindeck.component" dist/ 2>/dev/null || true
+cp -R "$A/Standalone/Spindeck.app" dist/ 2>/dev/null || true
 for p in dist/*; do codesign --force --deep -s - "$p" >/dev/null 2>&1 || true; done
 echo "Compilation terminee : dist/"
 if [ "$1" = "install" ]; then

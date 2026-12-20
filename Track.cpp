@@ -148,6 +148,48 @@ static void analyseTempo (Track& t, const std::vector<float>& mono, const std::f
 }
 
 //==============================================================================
+void computeWaveform (Track& t, const std::vector<float>& mono)
+{
+    const double sr = t.sampleRate;
+    const juce::int64 len = t.numFrames;
+    const size_t cols = (size_t) ((len + kWaveHop - 1) / kWaveHop);
+    std::vector<float> pk (cols), lo (cols), mi (cols), hi (cols);
+    {
+        const float a200  = (float) std::exp (-2.0 * juce::MathConstants<double>::pi * 200.0 / sr);
+        const float a2500 = (float) std::exp (-2.0 * juce::MathConstants<double>::pi * 2500.0 / sr);
+        float l1 = 0, l2 = 0;
+        for (size_t c = 0; c < cols; ++c)
+        {
+            float p = 0; double sl = 0, sm = 0, sh = 0; int n = 0;
+            for (int i = 0; i < kWaveHop; ++i)
+            {
+                const size_t k = c * kWaveHop + (size_t) i;
+                if (k >= (size_t) len) break;
+                const float x = mono[k];
+                l1 = x + a200 * (l1 - x);
+                l2 = x + a2500 * (l2 - x);
+                const float low = l1, mid = l2 - l1, high = x - l2;
+                p = std::max (p, std::abs (x));
+                sl += low * low; sm += mid * mid; sh += high * high; ++n;
+            }
+            n = std::max (1, n);
+            pk[c] = p; lo[c] = (float) std::sqrt (sl / n); mi[c] = (float) std::sqrt (sm / n); hi[c] = (float) std::sqrt (sh / n);
+        }
+        float mp = 1e-6f, mb = 1e-6f;
+        for (size_t c = 0; c < cols; ++c) { mp = std::max (mp, pk[c]); mb = std::max ({ mb, lo[c], mi[c] * 1.6f, hi[c] * 2.6f }); }
+        t.wPeak.resize (cols); t.wLow.resize (cols); t.wMid.resize (cols); t.wHigh.resize (cols);
+        auto q = [] (float v) { return (juce::uint8) juce::jlimit (0, 255, (int) std::lrint (v * 255.0f)); };
+        for (size_t c = 0; c < cols; ++c)
+        {
+            t.wPeak[c] = q (pk[c] / mp);
+            t.wLow[c]  = q (lo[c] / mb);
+            t.wMid[c]  = q (mi[c] * 1.6f / mb);
+            t.wHigh[c] = q (hi[c] * 2.6f / mb);
+        }
+    }
+}
+
+//==============================================================================
 TrackPtr loadTrack (const juce::File& file, juce::AudioFormatManager& fm,
                     const std::function<bool()>& shouldExit, juce::String& error)
 {
@@ -194,42 +236,7 @@ TrackPtr loadTrack (const juce::File& file, juce::AudioFormatManager& fm,
         pos += n;
     }
 
-    // forme d'onde (crete + 3 bandes)
-    const size_t cols = (size_t) ((len + kWaveHop - 1) / kWaveHop);
-    std::vector<float> pk (cols), lo (cols), mi (cols), hi (cols);
-    {
-        const float a200  = (float) std::exp (-2.0 * juce::MathConstants<double>::pi * 200.0 / sr);
-        const float a2500 = (float) std::exp (-2.0 * juce::MathConstants<double>::pi * 2500.0 / sr);
-        float l1 = 0, l2 = 0;
-        for (size_t c = 0; c < cols; ++c)
-        {
-            float p = 0; double sl = 0, sm = 0, sh = 0; int n = 0;
-            for (int i = 0; i < kWaveHop; ++i)
-            {
-                const size_t k = c * kWaveHop + (size_t) i;
-                if (k >= (size_t) len) break;
-                const float x = mono[k];
-                l1 = x + a200 * (l1 - x);
-                l2 = x + a2500 * (l2 - x);
-                const float low = l1, mid = l2 - l1, high = x - l2;
-                p = std::max (p, std::abs (x));
-                sl += low * low; sm += mid * mid; sh += high * high; ++n;
-            }
-            n = std::max (1, n);
-            pk[c] = p; lo[c] = (float) std::sqrt (sl / n); mi[c] = (float) std::sqrt (sm / n); hi[c] = (float) std::sqrt (sh / n);
-        }
-        float mp = 1e-6f, mb = 1e-6f;
-        for (size_t c = 0; c < cols; ++c) { mp = std::max (mp, pk[c]); mb = std::max ({ mb, lo[c], mi[c] * 1.6f, hi[c] * 2.6f }); }
-        t->wPeak.resize (cols); t->wLow.resize (cols); t->wMid.resize (cols); t->wHigh.resize (cols);
-        auto q = [] (float v) { return (juce::uint8) juce::jlimit (0, 255, (int) std::lrint (v * 255.0f)); };
-        for (size_t c = 0; c < cols; ++c)
-        {
-            t->wPeak[c] = q (pk[c] / mp);
-            t->wLow[c]  = q (lo[c] / mb);
-            t->wMid[c]  = q (mi[c] * 1.6f / mb);
-            t->wHigh[c] = q (hi[c] * 2.6f / mb);
-        }
-    }
+    computeWaveform (*t, mono);
     if (shouldExit()) return nullptr;
 
     analyseTempo (*t, mono, shouldExit);

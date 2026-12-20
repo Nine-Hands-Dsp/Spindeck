@@ -4,7 +4,7 @@
 set -e
 JUCE=$1; OUT=$2; SRC=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$OUT/obj" "$OUT/gen"
-python3 - "$OUT/gen" "$SRC/nine_hands_logo_blanc.png" "$SRC/nine_hands_logo_noir.png" <<'PY'
+python3 - "$OUT/gen" "$SRC/nine_hands_logo_blanc.png" "$SRC/nine_hands_logo_noir.png" "$SRC"/assets/*.png <<'PY'
 import sys,os
 out=sys.argv[1]; h=['#pragma once','namespace BinaryData {']; c=['#include "BinaryData.h"']
 for i,f in enumerate(sys.argv[2:]):
@@ -15,7 +15,7 @@ open(os.path.join(out,'BinaryData.h'),'w').write('\n'.join(h+['}'])+'\n')
 open(os.path.join(out,'BinaryData.cpp'),'w').write('\n'.join(c)+'\n')
 PY
 MODS="juce_core juce_events juce_data_structures juce_graphics juce_gui_basics juce_gui_extra juce_audio_basics juce_audio_formats juce_audio_processors juce_audio_processors_headless juce_dsp"
-DEFS="-DNDEBUG=1 -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DJucePlugin_Name=\"Spindeck\" -DJUCE_STANDALONE_APPLICATION=0 \
+DEFS="-DNDEBUG=1 -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DJucePlugin_Name=\"Spindeck\" -DJucePlugin_VersionString=\"1.2.0\" -DJUCE_STANDALONE_APPLICATION=0 \
  -DJUCE_WEB_BROWSER=0 -DJUCE_USE_CURL=0 -DJUCE_USE_MP3AUDIOFORMAT=1 -DJUCE_MODAL_LOOPS_PERMITTED=1 \
  -DJUCE_USE_XRANDR=0 -DJUCE_USE_XINERAMA=0 -DJUCE_USE_XCURSOR=0 -DJUCE_USE_XSHM=0 -DJUCE_USE_XRENDER=0 \
  -DJUCE_PLUGINHOST_VST3=0 -DJUCE_PLUGINHOST_LADSPA=0 -DJUCE_PLUGINHOST_LV2=0 -DJUCE_PLUGINHOST_ARA=0 -DJUCE_DISPLAY_SPLASH_SCREEN=0"
@@ -30,7 +30,7 @@ for f in $(for m in $MODS; do ls "$JUCE"/modules/$m/$m.cpp "$JUCE"/modules/$m/${
 done
 wait
 gcc -O2 -fPIC -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -I$JUCE/modules -c "$JUCE/modules/juce_graphics/juce_graphics_Sheenbidi.c" -o "$OUT/obj/sheenbidi.o"
-for f in Track PluginProcessor PluginEditor NativeWindow; do $CXX -Wall -Wextra -Wno-unused-parameter -c "$SRC/$f.cpp" -o "$OUT/obj/$f.o"; done
+for f in Track Spokes PluginProcessor PluginEditor NativeWindow WindowMinSize; do $CXX -Wall -Wextra -Wno-unused-parameter -c "$SRC/$f.cpp" -o "$OUT/obj/$f.o"; done
 $CXX -c "$SRC/tools/render/main.cpp" -o "$OUT/obj/main.o"
 $CXX -c "$OUT/gen/BinaryData.cpp" -o "$OUT/obj/BinaryData.o"
 g++ -o "$OUT/SpinRender" "$OUT"/obj/*.o $(pkg-config --libs freetype2 fontconfig) -lX11 -ldl -lpthread -lrt

@@ -26,6 +26,14 @@ namespace spin
         double initialCue = 0.0;                  // cue a l'arrivee sur la platine (premier son ou cue sauve)
         int id = 0;                               // croissant : sert aussi de generation pour le thread audio
 
+        // piste SPOKES (fabriquee par Spindeck) : 0 = piste normale, 1 = ABS (anneaux en sillon ferme), 2 = REL (tours a la suite)
+        int spokeMode = 0, spokeLanes = 0, spokeCount = 0, spokeOffsetDeg = 0;
+        double turnFrames = 0.0;                  // un tour de disque (33 1/3 tr/min = 1,8 s)
+        std::vector<juce::String> spokeNames;     // nom du son de chaque rayon (lane * spokeCount + rayon), vide = rien
+        std::vector<float> spokeSpan;             // nombre de rayons couverts par ce son
+        std::vector<int> spokeColour;             // couleur du son (meme son = meme couleur)
+        bool keepPlayback = false;                // reconstruction pendant la lecture : la platine garde sa place et continue
+
         double lengthSeconds() const { return sampleRate > 0 ? (double) numFrames / sampleRate : 0.0; }
         double beatLength() const     { return bpm > 1.0f ? sampleRate * 60.0 / (double) bpm : 0.0; }
 
@@ -62,6 +70,9 @@ namespace spin
     // shouldExit : permet d'abandonner (fermeture du plugin).
     TrackPtr loadTrack (const juce::File& file, juce::AudioFormatManager& fm,
                         const std::function<bool()>& shouldExit, juce::String& error);
+
+    // forme d'onde (crete + 3 bandes) d'une piste deja decodee ; mono = moyenne des deux canaux
+    void computeWaveform (Track& t, const std::vector<float>& mono);
 
     // "Artiste - Titre.mp3" -> artiste / titre
     void splitName (const juce::String& fileStem, juce::String& artist, juce::String& title);
