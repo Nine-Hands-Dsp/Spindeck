@@ -31,6 +31,7 @@ public:
     void askRepaint (juce::Component& c, juce::Rectangle<int> area);
     void rebuildContent();                  // nouveau skin
     void openColourPicker (int which);
+    void openColourPicker (const juce::String& title, juce::Colour start, std::function<void (juce::uint32)> set);   // 0 = couleur par defaut
     void openLabelColourPicker (int deck);   // couleur de l'etiquette du vinyle      // 0 = platine A, 1 = platine B, 2 = lampe stroboscopique
 
     // plein ecran : la fenetre prend tout l'ecran ou elle se trouve (barre des taches exclue) et suit

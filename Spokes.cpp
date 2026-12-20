@@ -28,7 +28,7 @@ void SpokeProject::placePad (int lane, int spoke, const SpokePad& p)
 {
     if (p.endSec > p.startSec) setChop (lane, spoke, p.path, p.startSec, p.endSec, p.label);
     else { set (lane, spoke, p.path); for (auto& s : slots) if (s.lane == lane && s.spoke == spoke) s.label = p.label; }
-    for (auto& s : slots) if (s.lane == lane && s.spoke == spoke) s.stems = p.stems;
+    for (auto& s : slots) if (s.lane == lane && s.spoke == spoke) { s.stems = p.stems; s.colour = p.colour; }
 }
 
 void SpokeProject::clear (int lane, int spoke)
@@ -77,6 +77,9 @@ juce::ValueTree SpokeProject::toTree() const
     v.setProperty ("offset", offsetDeg, nullptr);
     v.setProperty ("master", master, nullptr);
     v.setProperty ("trim", trimSilence, nullptr);
+    if (name.isNotEmpty()) v.setProperty ("name", name, nullptr);
+    if (labelColour != 0) v.setProperty ("labelColour", juce::String::toHexString ((juce::int64) labelColour), nullptr);
+    if (labelImage.isNotEmpty()) v.setProperty ("labelImage", labelImage, nullptr);
     for (auto& s : slots)
     {
         juce::ValueTree c ("S");
@@ -88,6 +91,7 @@ juce::ValueTree SpokeProject::toTree() const
         if (s.isChop()) { c.setProperty ("s0", s.startSec, nullptr); c.setProperty ("s1", s.endSec, nullptr); }
         if (s.label.isNotEmpty()) c.setProperty ("name", s.label, nullptr);
         if (s.stems != 0) c.setProperty ("stems", s.stems, nullptr);
+        if (s.colour != 0) c.setProperty ("col", juce::String::toHexString ((juce::int64) s.colour), nullptr);
         v.appendChild (c, nullptr);
     }
     for (int b = 0; b < kPadBanks; ++b)
@@ -100,6 +104,7 @@ juce::ValueTree SpokeProject::toTree() const
             c.setProperty ("s0", pd.startSec, nullptr);
             c.setProperty ("s1", pd.endSec, nullptr);
             if (pd.stems != 0) c.setProperty ("stems", pd.stems, nullptr);
+            if (pd.colour != 0) c.setProperty ("col", juce::String::toHexString ((juce::int64) pd.colour), nullptr);
             v.appendChild (c, nullptr);
         }
     return v;
@@ -115,6 +120,9 @@ SpokeProject SpokeProject::fromTree (const juce::ValueTree& v)
     p.offsetDeg = juce::jlimit (0, 359, (int) v.getProperty ("offset", 30));
     p.master = juce::jlimit (0, 3, (int) v.getProperty ("master", 0));
     p.trimSilence = (bool) v.getProperty ("trim", true);
+    p.name = v.getProperty ("name").toString();
+    p.labelColour = (juce::uint32) v.getProperty ("labelColour").toString().getHexValue64();
+    p.labelImage = v.getProperty ("labelImage").toString();
     for (auto c : v)
         if (c.hasType ("S"))
         {
@@ -125,6 +133,7 @@ SpokeProject SpokeProject::fromTree (const juce::ValueTree& v)
             s.startSec = (double) c.getProperty ("s0", 0.0); s.endSec = (double) c.getProperty ("s1", 0.0);
             s.label = c.getProperty ("name").toString();
             s.stems = (int) c.getProperty ("stems", 0);
+            s.colour = (juce::uint32) c.getProperty ("col").toString().getHexValue64();
             p.slots.push_back (s);
         }
         else if (c.hasType ("PAD"))
@@ -133,6 +142,7 @@ SpokeProject SpokeProject::fromTree (const juce::ValueTree& v)
             pd.path = c.getProperty ("p").toString(); pd.label = c.getProperty ("name").toString();
             pd.startSec = (double) c.getProperty ("s0", 0.0); pd.endSec = (double) c.getProperty ("s1", 0.0);
             pd.stems = (int) c.getProperty ("stems", 0);
+            pd.colour = (juce::uint32) c.getProperty ("col").toString().getHexValue64();
             p.pads[juce::jlimit (0, kPadBanks - 1, (int) c.getProperty ("bank", 0))].push_back (pd);
         }
     p.dropOutside();
@@ -514,7 +524,7 @@ void buildSpokes (const SpokeProject& p, juce::AudioFormatManager& fm, SpokeResu
         t->spokeSpan[k] = (float) (finalLen[k] / spokeLen);
         const auto id = s.path + "|" + juce::String (s.startSec, 4);
         uniq.addIfNotAlreadyThere (id);
-        t->spokeColour[k] = uniq.indexOf (id);
+        t->spokeColour[k] = displayColour (s.colour, uniq.indexOf (id));
     }
     t->pcm.resize ((size_t) total * 2);
     std::vector<float> mono ((size_t) total);

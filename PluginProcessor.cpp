@@ -1105,6 +1105,7 @@ void SpinProcessor::startPreview (const juce::File& f)
     previewLenSec = (double) p->length / p->sampleRate;
     previewPosSec = 0;
     previewPath = f;
+    previewFollowSel = selected;                               // la pre-ecoute suit ensuite la selection seulement si elle change
     previewActive = true;
     previewPlaying = true;
     previewStopReq = false;
@@ -1135,7 +1136,7 @@ void SpinProcessor::seekPreview (double norm)
 
 void SpinProcessor::previewRegion (const juce::File& f, double s0, double s1)
 {
-    previewFollowSel = -2;
+    previewFollowSel = selected;                               // l'ecoute d'un chop ne doit pas etre remplacee par le morceau choisi dans la bibliotheque
     if (! previewActive || previewPath != f) startPreview (f);
     if (previewLenSec.load() <= 0) return;
     previewStopAtSec = s1;
