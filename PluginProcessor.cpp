@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "NineHandsText.h"
 #include "PluginEditor.h"
 #include "NineHandsFolder.h"
 #include "WigaWindowSize.h"
@@ -153,28 +154,72 @@ private:
 };
 
 //==============================================================================
-static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout()
+static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout (std::atomic<float>** raw)
 {
     using namespace juce;
+    namespace T = NineHandsText;
     AudioProcessorValueTreeState::ParameterLayout l;
-    auto knob = [&] (int i, float def)
+    // textes montres par le DAW : volumes en %, EQ en dB (la courbe du son), filtre et crossfader selon le cote
+    const auto percent = T::percent01();
+    const auto eq = T::with ([] (float v) { const float g = eqGain (v); return g < 0.0025f ? String ("Kill") : T::fixed (Decibels::gainToDecibels (g), 1, true) + " dB"; },
+                             [] (const String& t)
+                             {
+                                 if (t.containsIgnoreCase ("kill")) return 0.0f;
+                                 const float want = T::number (t);                       // position dont le gain est le plus proche
+                                 if (want >= 0.0f) return 0.5f + jmin (6.0f, want) / 12.0f;
+                                 float lo = 0.0f, hi = 0.5f;
+                                 for (int k = 0; k < 24; ++k) { const float m = 0.5f * (lo + hi); (Decibels::gainToDecibels (eqGain (m)) < want ? lo : hi) = m; }
+                                 return hi;
+                             });
+    const auto filt = T::with ([] (float v)
+                               {
+                                   const float f = v - 0.5f, a = (std::abs (f) - 0.03f) / 0.47f;
+                                   return a <= 0.0f ? String ("Off") : (f < 0.0f ? "Low-Pass " : "High-Pass ") + T::fixed (a * 100.0, 0) + " %";
+                               },
+                               [] (const String& t)
+                               {
+                                   if (! t.containsAnyOf ("0123456789")) return 0.5f;
+                                   const float a = 0.03f + 0.47f * 0.01f * std::abs (T::number (t));
+                                   return t.containsIgnoreCase ("low") || t.trim().startsWithChar ('-') ? 0.5f - a : 0.5f + a;
+                               });
+    const auto cross = T::with ([] (float v)
+                                {
+                                    const int p = roundToInt ((v - 0.5f) * 200.0f);
+                                    return p == 0 ? String ("Center") : String (std::abs (p)) + (p < 0 ? " % A" : " % B");
+                                },
+                                [] (const String& t)
+                                {
+                                    const float n = std::abs (T::number (t)) * 0.005f;
+                                    return t.containsIgnoreCase ("a") || t.trim().startsWithChar ('-') ? 0.5f - n : 0.5f + n;
+                                });
+    auto knob = [&] (int i, float def, const T::Attr& text)
     {
         l.add (std::make_unique<AudioParameterFloat> (ParameterID { kParamIds[i], 1 }, kParamNames[i],
-                                                      NormalisableRange<float> (0.0f, 1.0f), def));
+                                                      NormalisableRange<float> (0.0f, 1.0f), def, text));
     };
-    knob (pVolA, 1.0f); knob (pVolB, 1.0f);
-    knob (pHiA, 0.5f);  knob (pHiB, 0.5f);
-    knob (pMidA, 0.5f); knob (pMidB, 0.5f);
-    knob (pLowA, 0.5f); knob (pLowB, 0.5f);
-    knob (pFiltA, 0.5f); knob (pFiltB, 0.5f);
+    knob (pVolA, 1.0f, percent); knob (pVolB, 1.0f, percent);
+    knob (pHiA, 0.5f, eq);  knob (pHiB, 0.5f, eq);
+    knob (pMidA, 0.5f, eq); knob (pMidB, 0.5f, eq);
+    knob (pLowA, 0.5f, eq); knob (pLowB, 0.5f, eq);
+    knob (pFiltA, 0.5f, filt); knob (pFiltB, 0.5f, filt);
     for (int i : { (int) pPitchA, (int) pPitchB })
+    {
+        // vitesse reelle : position du fader x plage choisie (4, 8, 16 ou 50 %)
+        const auto range = [raw, i]
+        {
+            const auto* r = raw[i == (int) pPitchA ? (int) pRangeA : (int) pRangeB];
+            return kRanges[r != nullptr ? jlimit (0, 3, (int) r->load (std::memory_order_relaxed)) : 1] * 100.0f;
+        };
         l.add (std::make_unique<AudioParameterFloat> (ParameterID { kParamIds[i], 1 }, kParamNames[i],
-                                                      NormalisableRange<float> (-1.0f, 1.0f), 0.0f));
+                                                      NormalisableRange<float> (-1.0f, 1.0f), 0.0f,
+                                                      T::with ([range] (float v) { return T::fixed (v * range(), 2, true) + " %"; },
+                                                               [range] (const String& t) { return T::number (t) / range(); })));
+    }
     for (int i : { (int) pRangeA, (int) pRangeB })
         l.add (std::make_unique<AudioParameterChoice> (ParameterID { kParamIds[i], 1 }, kParamNames[i],
                                                        StringArray { "4 %", "8 %", "16 %", "50 %" }, 1));
-    knob (pXf, 0.5f);
-    knob (pMaster, 1.0f);
+    knob (pXf, 0.5f, cross);
+    knob (pMaster, 1.0f, percent);
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { kParamIds[pXfCurve], 1 }, kParamNames[pXfCurve],
                                                    StringArray { "Mix", "Scratch" }, 0));
     return l;
@@ -183,7 +228,7 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout()
 SpinProcessor::SpinProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Master", juce::AudioChannelSet::stereo(), true)
                                          .withOutput ("Preview", juce::AudioChannelSet::stereo(), false)),
-      apvts (*this, nullptr, "SPINDECK", makeLayout())
+      apvts (*this, nullptr, "SPINDECK", makeLayout (raw))
 {
     formats.registerBasicFormats();
     for (int i = 0; i < numParams; ++i)

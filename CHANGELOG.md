@@ -1,5 +1,9 @@
 # Spindeck - historique des modifications
 
+## 1.2.9 (25 déc. 2026)
+- Valeurs des réglages dans le DAW : volumes en %, EQ en dB (« Kill » en bas), filtre « Low-Pass », « Off » ou « High-Pass » avec son dosage, crossfader « A », « Center » ou « B », vitesse en % réels selon la plage choisie. Elles s'affichaient en chiffres bruts à sept décimales.
+- Une valeur tapée dans le DAW est comprise telle qu'elle est affichée.
+
 ## 1.2.8 (25 déc. 2026)
 - Taille par défaut de la fenêtre : elle est gardée dans tous les cas (projet rouvert, chaîne ou preset rappelé), et les fenêtres déjà ouvertes la suivent.
 - Réglages communs à toutes les fenêtres (taille par défaut, couleurs, dossier de musique, MIDI Learn par défaut) : ils ne peuvent plus se perdre.

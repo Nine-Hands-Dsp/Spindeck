@@ -81,6 +81,7 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
+    std::atomic<float>* raw[spin::numParams] {};   // avant apvts : lu par le texte de la vitesse
     juce::AudioProcessorValueTreeState apvts;
 
     // ---------------------------------------------------------------- interface (thread de messages)
@@ -200,7 +201,6 @@ private:
     void saveLibraryCache();
 
     // ---------------------------------------------------------------- parametres
-    std::atomic<float>* raw[spin::numParams] {};
     juce::RangedAudioParameter* params[spin::numParams] {};
     // valeurs ecrites par le thread audio, transmises a l'hote par le timer (jamais d'appel hote en audio)
     std::atomic<float> pendingValue[spin::numParams];
