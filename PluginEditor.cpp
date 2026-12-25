@@ -1175,13 +1175,13 @@ private:
         if (s == nullptr) return;
         juce::PopupMenu m;
         spinMenuHeader (m, NineHandsMenu::icoPreset, col::deck (deck), spin::slotLabel (*s), (p.mode == 0 ? "Ring " : "Turn ") + juce::String (lane + 1) + "  |  spoke " + juce::String (spoke + 1));
-        m.addItem (1, "Original length", s->lengthSpokes > 0);
-        m.addItem (2, "Stretch (pitch follows, like a faster / slower record)", s->lengthSpokes > 0, s->stretch);
-        m.addItem (3, "Fit to 1 spoke");
-        m.addItem (4, "Fit to 2 spokes");
+        m.addItem (1, "Original Length", s->lengthSpokes > 0);
+        m.addItem (2, "Stretch (Pitch Follows, Like A Faster / Slower Record)", s->lengthSpokes > 0, s->stretch);
+        m.addItem (3, "Fit To 1 Spoke");
+        m.addItem (4, "Fit To 2 Spokes");
         m.addSeparator();
         m.addItem (6, "Rename...");
-        m.addItem (5, "Remove sound");
+        m.addItem (5, "Remove Sound");
         m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, lane, spoke] (int r)
         {
             auto& pp = proc.spokes[deck];
@@ -1784,15 +1784,15 @@ private:
         m.addItem (2, "Subtitle...  (" + st.sub + ")");
         m.addItem (3, "Side...  (" + (st.side.isNotEmpty() ? st.side : juce::String (deck == 0 ? "SIDE A" : "SIDE B")) + ")");
         m.addItem (4, "Speed...  (" + st.rpm + ")");
-        m.addItem (5, "Hide text", true, st.hideText);
+        m.addItem (5, "Hide Text", true, st.hideText);
         m.addSeparator();
-        m.addItem (6, "Label colour...");
-        m.addItem (7, "Deck colour (default)", st.colour != 0);
+        m.addItem (6, "Label Colour...");
+        m.addItem (7, "Deck Colour (Default)", st.colour != 0);
         m.addSeparator();
-        m.addItem (8, "Import image...");
-        m.addItem (9, "Remove image", st.image.isNotEmpty());
+        m.addItem (8, "Import Image...");
+        m.addItem (9, "Remove Image", st.image.isNotEmpty());
         m.addSeparator();
-        m.addItem (10, "Reset label");
+        m.addItem (10, "Reset Label");
         m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this] (int r)
         {
             auto& L = proc.labels[deck];
@@ -2193,12 +2193,12 @@ private:
         juce::PopupMenu m;
         spinMenuHeader (m, NineHandsMenu::icoPreset, col::deck (deck), used ? sl.name : juce::String ("Empty slot"),
                         "Bank " + juce::String (idx / vinylbank::kSlots + 1) + ", slot " + juce::String (idx % vinylbank::kSlots + 1));
-        m.addItem (1, "Load on deck " + D, used);
-        m.addItem (2, "Save deck " + D + " vinyl here", ! proc.spokes[deck].slots.empty());
-        m.addItem (3, "Load a vinyl file into this slot...");
+        m.addItem (1, "Load On Deck " + D, used);
+        m.addItem (2, "Save Deck " + D + " Vinyl Here", ! proc.spokes[deck].slots.empty());
+        m.addItem (3, "Load A Vinyl File Into This Slot...");
         m.addItem (4, "Rename...", used);
         m.addSeparator();
-        m.addItem (5, "Clear slot", used);
+        m.addItem (5, "Clear Slot", used);
         m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, idx] (int r)
         {
             auto& s2 = vinylbank::slots()[(size_t) idx];
@@ -2683,16 +2683,8 @@ public:
         vol.setValue (proc.previewVolume.load(), juce::dontSendNotification);
         vol.setDoubleClickReturnValue (true, 0.7);
         vol.getProperties().set ("accent", (juce::int64) col::play.getARGB());
-        vol.onValueChange = [this]
-        {
-            proc.previewVolume = (float) vol.getValue();
-            auto f = WigaWindowSize::file (SpinProcessor::settingsName());
-            juce::XmlElement x ("StudioWigaSettings");
-            if (auto old = juce::XmlDocument::parse (f)) x = *old;
-            x.setAttribute ("previewVolume", vol.getValue());
-            f.getParentDirectory().createDirectory();
-            x.writeTo (f);
-        };
+        vol.onValueChange = [this] { proc.previewVolume = (float) vol.getValue(); };
+        vol.onDragEnd     = [this] { NineHandsSettings::setString (WigaWindowSize::file (SpinProcessor::settingsName()), "previewVolume", juce::String (vol.getValue(), 4)); };    // enregistre une fois le geste fini
         addAndMakeVisible (vol);
         setRepaintsOnMouseActivity (false);
     }
@@ -3648,7 +3640,7 @@ static bool isDefaultSize (const SpinEditor* ed)
 static juce::String spinAssign (SpinProcessor& p, int param)
 {
     for (int i = 0; i < 128; ++i) if (p.ccMap[i].load() == param) return "CC " + juce::String (i);
-    return "not assigned";
+    return "Not Assigned";
 }
 
 // menu d'une commande (tronc commun) : en-tete, MIDI Learn, Clear MIDI, Cancel MIDI learn
@@ -3659,8 +3651,8 @@ static juce::PopupMenu spinControlMenu (SpinProcessor& p, int param)
     const auto a = spinAssign (p, param);
     spinMenuHeader (m, NineHandsMenu::icoKnob, col::deckA, name, "MIDI: " + a);
     m.addItem (1000 + param, "MIDI Learn: " + name, true, p.learnTarget.load() == param);
-    m.addItem (1100 + param, "Clear MIDI: " + name, a != "not assigned");
-    m.addItem (1200, "Cancel MIDI learn", p.learnTarget.load() >= 0);
+    m.addItem (1100 + param, "Clear MIDI: " + name, a != "Not Assigned");
+    m.addItem (1200, "Cancel MIDI Learn", p.learnTarget.load() >= 0);
     return m;
 }
 
@@ -3678,27 +3670,27 @@ juce::PopupMenu SpinContent::buildMenu()
     if (ed == nullptr) ed = dynamic_cast<SpinEditor*> (getParentComponent());
     juce::PopupMenu m, ctl, jog, size, defSizes;
     spinMenuHeader (m, NineHandsMenu::icoPedal, col::deckA, "Spindeck", "DJ decks  v" JucePlugin_VersionString);
-    m.addItem (16, "Choose music folder...");
+    m.addItem (16, "Choose Music Folder...");
     m.addSeparator();
     ctl.addItem (10, "ION Discover DJ", true, proc.controller.load() == 0);
-    ctl.addItem (11, "None (MIDI Learn only)", true, proc.controller.load() == 1);
+    ctl.addItem (11, "None (MIDI Learn Only)", true, proc.controller.load() == 1);
     m.addSubMenu ("Controller", ctl);
-    m.addItem (12, "Invert crossfader", true, proc.invertXf.load());
+    m.addItem (12, "Invert Crossfader", true, proc.invertXf.load());
     const char* sens[4] = { "25 %", "50 %  (default)", "75 %", "100 %" };
     for (int i = 0; i < 4; ++i) jog.addItem (40 + i, sens[i], true, proc.jogSens.load() == i);
-    m.addSubMenu ("Scratch sensitivity", jog);
-    m.addItem (15, "Refresh controller LEDs");
+    m.addSubMenu ("Scratch Sensitivity", jog);
+    m.addItem (15, "Refresh Controller LEDs");
     juce::PopupMenu pout;
-    pout.addItem (50, "Master (mixed in)", true, proc.previewOutput.load() == 0);
-    pout.addItem (51, "Outputs 3-4 (Preview bus)", true, proc.previewOutput.load() == 1);
+    pout.addItem (50, "Master (Mixed In)", true, proc.previewOutput.load() == 0);
+    pout.addItem (51, "Outputs 3-4 (Preview Bus)", true, proc.previewOutput.load() == 1);
     const bool standalone = proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone;
     if (standalone)     // application autonome : carte son et MIDI choisis ici ; la pre-ecoute est melangee au master
-        m.addItem (18, "Audio / MIDI settings...");
-        if (standalone) m.addItem (19, "Check for updates...");
+        m.addItem (18, "Audio / MIDI Settings...");
+        if (standalone) m.addItem (19, "Check For Updates...");
     else
     {
-        m.addSubMenu ("Preview output", pout);
-        m.addItem (17, "Reaper setup help");
+        m.addSubMenu ("Preview Output", pout);
+        m.addItem (17, "Reaper Setup Help");
     }
     m.addSeparator();
 
@@ -3709,12 +3701,12 @@ juce::PopupMenu SpinContent::buildMenu()
     for (int i = 0; i < spin::numParams; ++i)
         midi.addItem (1000 + i, juce::String ("Learn: ") + spin::kParamNames[i] + "  (" + spinAssign (proc, i) + ")", true, proc.learnTarget.load() == i);
     midi.addSeparator();
-    midi.addItem (1200, "Cancel MIDI learn", proc.learnTarget.load() >= 0);
-    midi.addItem (72, "Clear all MIDI assignments", nCur > 0);
+    midi.addItem (1200, "Cancel MIDI Learn", proc.learnTarget.load() >= 0);
+    midi.addItem (72, "Clear All MIDI Assignments", nCur > 0);
     midi.addSeparator();
-    midi.addItem (70, "Save assignments as default (every new project)", nCur > 0);
-    midi.addItem (71, "Load default assignments", nDef > 0);
-    midi.addItem (73, "Delete default assignments", nDef > 0);
+    midi.addItem (70, "Save Assignments As Default (Every New Project)", nCur > 0);
+    midi.addItem (71, "Load Default Assignments", nDef > 0);
+    midi.addItem (73, "Delete Default Assignments", nDef > 0);
     m.addSubMenu ("MIDI", midi);
     m.addSeparator();
 
@@ -3729,26 +3721,26 @@ juce::PopupMenu SpinContent::buildMenu()
     const int ids[SpinEditor::numSizes] = { 104, 102, 103 };
     for (int i = 0; i < SpinEditor::numSizes; ++i)
     {
-        size.addItem (ids[i], juce::String (names[i]) + (i == def ? "  (default)" : ""), true, i == 0 ? isDefaultSize (ed) : cur == i);
+        size.addItem (ids[i], juce::String (names[i]) + (i == def ? "  (Default)" : ""), true, i == 0 ? isDefaultSize (ed) : cur == i);
         defSizes.addItem (120 + i, names[i], true, i == def);
     }
     size.addSeparator();
-    size.addSubMenu ("Default size", defSizes);
-    m.addSubMenu ("Plugin size", size, ed == nullptr || ! ed->isFullScreen());
+    size.addSubMenu ("Default Size", defSizes);
+    m.addSubMenu ("Plugin Size", size, ed == nullptr || ! ed->isFullScreen());
     if (proc.wrapperType != juce::AudioProcessor::wrapperType_Standalone)   // application autonome : bouton Agrandir de la fenetre
-        m.addItem (60, "Full screen", ed != nullptr, ed != nullptr && ed->isFullScreen());
+        m.addItem (60, "Full Screen", ed != nullptr, ed != nullptr && ed->isFullScreen());
 
     juce::PopupMenu colM, glowM;
-    colM.addItem (80, "Deck A colour...");
-    colM.addItem (81, "Deck B colour...");
-    colM.addItem (82, "Strobe light colour...");
+    colM.addItem (80, "Deck A Colour...");
+    colM.addItem (81, "Deck B Colour...");
+    colM.addItem (82, "Strobe Light Colour...");
     const char* glowNames[4] = { "Off", "Low", "Medium (design)", "High" };
     const float glowVals[4] = { 0.0f, 0.5f, 1.0f, 1.6f };
     for (int i = 0; i < 4; ++i) glowM.addItem (83 + i, glowNames[i], true, std::abs (col::glowScale - glowVals[i]) < 0.01f);
     colM.addSubMenu ("Glow", glowM);
     colM.addSeparator();
-    colM.addItem (87, "Reset colours to the skin");
-    m.addSubMenu ("Glow intensity & Colours", colM);
+    colM.addItem (87, "Reset Colours To The Skin");
+    m.addSubMenu ("Glow Intensity & Colours", colM);
     return m;
 }
 
@@ -3763,12 +3755,7 @@ void SpinContent::showMenu()
         if (spinHandleLearn (r, p)) return;
         auto saveSetting = [] (const char* key, int v)
         {
-            auto f = WigaWindowSize::file (SpinProcessor::settingsName());
-            juce::XmlElement x ("StudioWigaSettings");
-            if (auto old = juce::XmlDocument::parse (f)) x = *old;
-            x.setAttribute (key, v);
-            f.getParentDirectory().createDirectory();
-            x.writeTo (f);
+            NineHandsSettings::setInt (WigaWindowSize::file (SpinProcessor::settingsName()), key, v);
         };
         auto* e = safe->findParentComponentOfClass<SpinEditor>();
         switch (r)
@@ -3841,7 +3828,7 @@ SpinEditor::SpinEditor (SpinProcessor& p) : juce::AudioProcessorEditor (&p), pro
     // dans une fenetre Windows normale (Reduire / Agrandir / Fermer), meme si un ancien reglage avait garde le plein ecran
     if (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone) proc.uiFullScreen = false;
     else if (proc.uiFullScreen) openTicks = 6;
-    const int saved = juce::jlimit (-1, 2, proc.uiScaleIdx);
+    const int saved = juce::jlimit (-1, 2, proc.uiScaleIdx.load());
     if (saved >= 0) setScaleIndex (saved);
     else            applyScaleIndex (WigaWindowSize::defaultIndex (SpinProcessor::settingsName(), numSizes));
     startTimerHz (30);
@@ -4077,6 +4064,11 @@ void SpinEditor::timerCallback()
     content->tick();
     if (colourRebuildTicks > 0 && --colourRebuildTicks == 0) rebuildContent();
 
+    // fenetre du DAW : la taille par defaut choisie, meme si l'hote en remet une autre a l'ouverture
+    if (! fullScreen && openTicks == 0 && restoreTicks == 0 && ! proc.uiFullScreen && proc.wrapperType != juce::AudioProcessor::wrapperType_Standalone)
+        sizeKeeper.tick (*this, getWidth(), [this] { return scaleWidth (NineHandsWindow::openIndex (SpinProcessor::settingsName(), proc.uiScaleIdx.load(), numSizes)); },
+                         [this] (int) { applyScaleIndex (NineHandsWindow::openIndex (SpinProcessor::settingsName(), proc.uiScaleIdx.load(), numSizes)); });
+
     // plein ecran : placement de la fenetre de l'hote, suivi de l'ecran (deplacement, resolution)
     if (openTicks > 0 && --openTicks == 0 && ! fullScreen && isShowing()) toggleFullScreen();
     if (auto* peer = getPeer())
@@ -4174,11 +4166,15 @@ void SpinEditor::setScaleIndex (int idx)
     applyScaleIndex (idx < 0 ? WigaWindowSize::defaultIndex (SpinProcessor::settingsName(), numSizes) : idx);
 }
 
-void SpinEditor::applyScaleIndex (int idx)
+int SpinEditor::scaleWidth (int idx)
 {
     idx = juce::jlimit (0, numSizes - 1, idx);
-    const float s = idx == 0 ? kDefaultScale : kScales[idx];
-    const int w = (int) std::lround (kRefW * s);
+    return (int) std::lround (kRefW * (idx == 0 ? kDefaultScale : kScales[idx]));
+}
+
+void SpinEditor::applyScaleIndex (int idx)
+{
+    const int w = scaleWidth (idx);
     setSize (w, (int) std::lround ((double) w * kH / kW));
     hostLock.enforce();
 }

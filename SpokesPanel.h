@@ -615,10 +615,10 @@ private:
         m.addSubMenu ("Colour", spokecolours::menu (100, prj().pads[bank][(size_t) i].colour));
         m.addSeparator();
         for (int b = 0; b < spin::kPadBanks; ++b)
-            if (b != bank) m.addItem (10 + b, juce::String ("Move to bank ") + juce::String::charToString ((juce::juce_wchar) ('A' + b)));
+            if (b != bank) m.addItem (10 + b, juce::String ("Move To Bank ") + juce::String::charToString ((juce::juce_wchar) ('A' + b)));
         m.addSeparator();
-        m.addItem (1, "Delete pad");
-        m.addItem (2, "Clear bank");
+        m.addItem (1, "Delete Pad");
+        m.addItem (2, "Clear Bank");
         m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, i] (int r)
         {
             auto& pads = prj().pads[bank];
@@ -1215,8 +1215,8 @@ private:
         spinMenuHeader (m, NineHandsMenu::icoPreset, col::deck (deckIdx()), s != nullptr ? spin::slotLabel (*s) : juce::String ("Empty spoke"),
                         (p.mode == 0 ? "Ring " : "Turn ") + juce::String (l + 1) + "  |  spoke " + juce::String (k + 1));
         const bool hasSel = proc.selected >= 0 && proc.selected < (int) proc.visible.size();
-        m.addItem (1, "Put the selected library track here", hasSel);
-        m.addItem (2, "Choose file...");
+        m.addItem (1, "Put The Selected Library Track Here", hasSel);
+        m.addItem (2, "Choose File...");
         m.addSeparator();
         for (int i = 0; i < 6; ++i)
         {
@@ -1226,8 +1226,8 @@ private:
         m.addSeparator();
         m.addItem (21, "Rename...", s != nullptr);
         if (s != nullptr) m.addSubMenu ("Colour", spokecolours::menu (100, s->colour));
-        m.addItem (20, "Original length", s != nullptr && s->lengthSpokes > 0);
-        m.addItem (3, "Clear spoke", s != nullptr);
+        m.addItem (20, "Original Length", s != nullptr && s->lengthSpokes > 0);
+        m.addItem (3, "Clear Spoke", s != nullptr);
         m.addItem (4, juce::String ("Clear ") + (p.mode == 0 ? "ring " : "turn ") + juce::String (l + 1));
         m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, l, k] (int r)
         {
@@ -1391,10 +1391,10 @@ public:
             juce::PopupMenu m;
             spinMenuHeader (m, NineHandsMenu::icoLoad, col::deckA, f.getFileNameWithoutExtension(), row.group < 0 ? juce::String ("Library") : groupName (row.group));
             m.addItem (1, "Listen");
-            m.addItem (3, "Open in CHOP");
-            m.addItem (2, "Add as pad");
+            m.addItem (3, "Open In CHOP");
+            m.addItem (2, "Add As Pad");
             m.addSeparator();
-            m.addItem (4, "Show in folder");
+            m.addItem (4, "Show In Folder");
             m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, f] (int r)
             {
                 if (r == 1) proc.startPreview (f);
@@ -1530,12 +1530,12 @@ private:
         if (gi >= 0)
         {
             m.addItem (2, "Rescan");
-            m.addItem (3, "Show in folder");
+            m.addItem (3, "Show In Folder");
             m.addSeparator();
-            m.addItem (4, "Remove from the library");
+            m.addItem (4, "Remove From The Library");
         }
         m.addSeparator();
-        m.addItem (5, "Add a sample folder...");
+        m.addItem (5, "Add A Sample Folder...");
         m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, gi] (int r)
         {
             const auto key = groupKey (gi);
@@ -2086,13 +2086,13 @@ private:
         const auto& p = prj();
         juce::PopupMenu m;
         spinMenuHeader (m, NineHandsMenu::icoSettings, p.labelColour != 0 ? juce::Colour (p.labelColour) : col::deck (d), "Vinyl centre", p.name.isNotEmpty() ? p.name : juce::String ("Untitled vinyl"));
-        m.addItem (1, "Centre colour...");
-        m.addItem (2, "Deck colour (default)", p.labelColour != 0);
+        m.addItem (1, "Centre Colour...");
+        m.addItem (2, "Deck Colour (Default)", p.labelColour != 0);
         m.addSeparator();
-        m.addItem (3, "Import image...");
-        m.addItem (4, "Remove image", p.labelImage.isNotEmpty());
+        m.addItem (3, "Import Image...");
+        m.addItem (4, "Remove Image", p.labelImage.isNotEmpty());
         m.addSeparator();
-        m.addItem (5, "Rename vinyl...");
+        m.addItem (5, "Rename Vinyl...");
         m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, d] (int r)
         {
             if (r == 1) pickCentreColour();
@@ -2120,8 +2120,8 @@ private:
         if (prj().labelImage.isEmpty()) { importImage (d); return; }
         juce::PopupMenu m;
         spinMenuHeader (m, NineHandsMenu::icoSettings, col::deck (d), "Centre image", juce::File (prj().labelImage).getFileName());
-        m.addItem (1, "Import another image...");
-        m.addItem (2, "Remove image");
+        m.addItem (1, "Import Another Image...");
+        m.addItem (2, "Remove Image");
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&imgA), [this, d] (int r)
         {
             if (r == 1) importImage (d);
@@ -2147,13 +2147,13 @@ private:
         const bool isCur = f == current();
         juce::PopupMenu m;
         spinMenuHeader (m, NineHandsMenu::icoPreset, col::deck (d), name, f.getFileName());
-        m.addItem (1, "Load on deck " + juce::String (d == 0 ? "A" : "B"));
+        m.addItem (1, "Load On Deck " + juce::String (d == 0 ? "A" : "B"));
         m.addItem (2, "Rename...");
         m.addItem (3, "Duplicate");
-        m.addItem (4, "Save the deck vinyl over this one", ! isCur);
+        m.addItem (4, "Save The Deck Vinyl Over This One", ! isCur);
         m.addSeparator();
-        m.addItem (5, "Show in folder");
-        m.addItem (6, "Delete (to the recycle bin)");
+        m.addItem (5, "Show In Folder");
+        m.addItem (6, "Delete (To The Recycle Bin)");
         m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, f, name, d, isCur] (int r)
         {
             if (r == 1) loadFile (f);
@@ -2205,11 +2205,11 @@ private:
     {
         juce::PopupMenu m;
         spinMenuHeader (m, NineHandsMenu::icoLoad, col::cue, "Vinyl folder", spokeprefs::vinylFolder().getFullPathName());
-        m.addItem (1, "Choose the vinyl folder...");
-        m.addItem (2, "Show the folder");
-        m.addItem (3, "Default folder (Documents)", spokeprefs::get().vinylFolder.isNotEmpty());
+        m.addItem (1, "Choose The Vinyl Folder...");
+        m.addItem (2, "Show The Folder");
+        m.addItem (3, "Default Folder (Documents)", spokeprefs::get().vinylFolder.isNotEmpty());
         m.addSeparator();
-        m.addItem (4, "Open a vinyl file...");
+        m.addItem (4, "Open A Vinyl File...");
         m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this] (int r)
         {
             if (r == 1)
@@ -2823,10 +2823,10 @@ private:
         m.addItem (1, "Listen");
         m.addItem (7, "Rename...");
         m.addSubMenu ("Colour", spokecolours::menu (100, s->colour));
-        m.addItem (2, "Original length", s->lengthSpokes > 0);
-        m.addItem (3, "Stretch (pitch follows)", true, s->stretch);
-        m.addItem (4, "Fit to 1 spoke");
-        m.addItem (5, "Fit to 2 spokes");
+        m.addItem (2, "Original Length", s->lengthSpokes > 0);
+        m.addItem (3, "Stretch (Pitch Follows)", true, s->stretch);
+        m.addItem (4, "Fit To 1 Spoke");
+        m.addItem (5, "Fit To 2 Spokes");
         m.addSeparator();
         m.addItem (6, "Remove");
         m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this] (int r)

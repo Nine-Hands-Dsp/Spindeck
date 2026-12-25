@@ -197,8 +197,8 @@ SpinProcessor::SpinProcessor()
     for (auto& c : ccMap) c = -1;
 
     // dossier de musique choisi precedemment (commun a toutes les instances)
-    if (auto x = juce::XmlDocument::parse (settingsFile()))
     {
+        const auto x = NineHandsSettings::copy (settingsFile());
         const juce::File dir (x->getStringAttribute ("libraryFolder"));
         if (dir.isDirectory()) libraryFolder = dir;
         controller = x->getIntAttribute ("controller", 0);
@@ -959,12 +959,7 @@ juce::String SpinProcessor::deckStatus (int di) const
 void SpinProcessor::setLibraryFolder (const juce::File& dir)
 {
     libraryFolder = dir;
-    auto f = settingsFile();
-    juce::XmlElement x ("StudioWigaSettings");
-    if (auto old = juce::XmlDocument::parse (f)) x = *old;
-    x.setAttribute ("libraryFolder", dir.getFullPathName());
-    f.getParentDirectory().createDirectory();
-    x.writeTo (f);
+    NineHandsSettings::setString (settingsFile(), "libraryFolder", dir.getFullPathName());
     rescanLibrary();
 }
 
@@ -1054,20 +1049,11 @@ int SpinProcessor::mappingCount() const
     return n;
 }
 
-static juce::String readDefaultMapping (const juce::File& f)
-{
-    if (auto x = juce::XmlDocument::parse (f)) return x->getStringAttribute ("defaultMidiLearn");
-    return {};
-}
+static juce::String readDefaultMapping (const juce::File& f) { return NineHandsSettings::getString (f, "defaultMidiLearn", {}); }
 
 void SpinProcessor::saveDefaultMapping()
 {
-    auto f = settingsFile();
-    juce::XmlElement x ("StudioWigaSettings");
-    if (auto old = juce::XmlDocument::parse (f)) x = *old;
-    x.setAttribute ("defaultMidiLearn", mappingToString());
-    f.getParentDirectory().createDirectory();
-    x.writeTo (f);
+    NineHandsSettings::setString (settingsFile(), "defaultMidiLearn", mappingToString());
 }
 
 void SpinProcessor::loadDefaultMapping()   { mappingFromString (readDefaultMapping (settingsFile())); }
@@ -1081,12 +1067,7 @@ int  SpinProcessor::defaultMappingCount() const
 
 void SpinProcessor::clearDefaultMapping()
 {
-    auto f = settingsFile();
-    juce::XmlElement x ("StudioWigaSettings");
-    if (auto old = juce::XmlDocument::parse (f)) x = *old;
-    x.removeAttribute ("defaultMidiLearn");
-    f.getParentDirectory().createDirectory();
-    x.writeTo (f);
+    NineHandsSettings::setString (settingsFile(), "defaultMidiLearn", {});
 }
 
 //==============================================================================
@@ -1254,7 +1235,7 @@ void SpinProcessor::getStateInformation (juce::MemoryBlock& dest)
         xml->setAttribute ("labColour" + s, juce::String::toHexString ((int) L.colour));
         xml->setAttribute ("labImage" + s, L.image); xml->setAttribute ("labHide" + s, L.hideText);
     }
-    xml->setAttribute ("uiScale", uiScaleIdx);
+    xml->removeAttribute ("uiScale");                 // anciens projets : la taille de la fenetre n'est plus enregistree avec le projet
     xml->setAttribute ("uiFullScreen", uiFullScreen);
     xml->setAttribute ("scratchMode", scratchMode.load());
     xml->setAttribute ("midiLearn", mappingToString());
@@ -1294,8 +1275,6 @@ void SpinProcessor::setStateInformation (const void* data, int size)
     }
     ++labelVersion;
     if (const auto cs = xml->getStringAttribute ("chopSource"); cs.isNotEmpty() && juce::File::isAbsolutePath (cs)) chopSource = juce::File (cs);
-    uiScaleIdx = xml->getIntAttribute ("uiScale", -1);
-    uiScaleIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
     uiFullScreen = xml->getBoolAttribute ("uiFullScreen", false);
     scratchMode = xml->getBoolAttribute ("scratchMode", false);
 

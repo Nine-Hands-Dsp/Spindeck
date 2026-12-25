@@ -25,6 +25,8 @@ public:
     int  getScaleIndex() const;
     void setScaleIndex (int idx);           // -1 = taille par defaut choisie
     void applyScaleIndex (int idx);
+    static int scaleWidth (int idx);        // largeur de la fenetre a chaque taille du menu
+    NineHandsWindow::SizeKeeper sizeKeeper; // la fenetre garde la taille par defaut choisie
 
     // anti-gel v2 : demandes de dessin suivies par le chien de garde
     void askRepaint (juce::Component& c);

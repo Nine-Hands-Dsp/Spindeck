@@ -11,15 +11,11 @@ namespace SpinSettings
 {
     inline std::unique_ptr<juce::XmlElement> load (const juce::String& plugin)
     {
-        const auto f = WigaWindowSize::file (plugin);
-        if (f.existsAsFile()) if (auto x = juce::XmlDocument::parse (f)) return x;
-        return std::make_unique<juce::XmlElement> ("StudioWigaSettings");
+        return NineHandsSettings::copy (WigaWindowSize::file (plugin));
     }
     inline void save (const juce::String& plugin, const juce::XmlElement& x)
     {
-        const auto f = WigaWindowSize::file (plugin);
-        f.getParentDirectory().createDirectory();
-        x.writeTo (f);
+        NineHandsSettings::replace (WigaWindowSize::file (plugin), x);
     }
     // couleur personnalisee (0 = celle du skin)
     inline juce::uint32 colourAttr (const juce::String& plugin, const char* name, juce::uint32 def)

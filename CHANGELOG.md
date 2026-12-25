@@ -1,5 +1,10 @@
 # Spindeck - historique des modifications
 
+## 1.2.8 (25 déc. 2026)
+- Taille par défaut de la fenêtre : elle est gardée dans tous les cas (projet rouvert, chaîne ou preset rappelé), et les fenêtres déjà ouvertes la suivent.
+- Réglages communs à toutes les fenêtres (taille par défaut, couleurs, dossier de musique, MIDI Learn par défaut) : ils ne peuvent plus se perdre.
+- Menus communs avec une majuscule à chaque mot.
+
 ## 1.2.7 (20 déc. 2026)
 - Nom de fabricant « Nine Hands DSP » au lieu de « NINE HANDS | DSP » : REAPER range désormais le plugin dans le dossier « Nine Hands DSP » (il coupait l'ancien nom au « | » et affichait « NINE HANDS »). Les projets existants retrouvent le plugin normalement.
 

@@ -1,12 +1,12 @@
 #pragma once
 #include <juce_core/juce_core.h>
 #include "NineHandsFolder.h"
+#include "NineHandsSettings.h"
 
 // NINE HANDS | DSP (fichier commun a toutes les pedales, nov. 2026) : reglage « Glow intensity » du clic droit.
 // Dose le halo des lumieres (LED, anneau, footswitch eclaire) sur la facade : 25, 50, 75 ou 100 % (defaut) ;
 // la lumiere elle-meme reste toujours a fond. Commun a toutes les fenetres du plugin, enregistre a cote de la
-// taille par defaut : attribut glowPercent de
-//   Windows : %APPDATA%\Nine Hands DSP\<Plugin>\settings.xml   macOS : ~/Library/Application Support/Nine Hands DSP/<Plugin>/settings.xml
+// taille par defaut : attribut glowPercent de settings.xml (voir WigaWindowSize.h).
 namespace NineHandsGlow
 {
     constexpr int numSteps = 4;
@@ -26,24 +26,6 @@ namespace NineHandsGlow
                    .getChildFile (nhd::folderName()).getChildFile (plugin).getChildFile ("settings.xml");
     }
 
-    inline int percent (const juce::String& plugin)
-    {
-        const auto f = file (plugin);
-        if (f.existsAsFile())
-            if (auto x = juce::XmlDocument::parse (f))
-                return sanitize (x->getIntAttribute ("glowPercent", 100));
-        return 100;
-    }
-
-    inline void setPercent (const juce::String& plugin, int pc)
-    {
-        const auto f = file (plugin);
-        juce::XmlElement x ("StudioWigaSettings");
-        if (f.existsAsFile())
-            if (auto old = juce::XmlDocument::parse (f))
-                x = *old;
-        x.setAttribute ("glowPercent", sanitize (pc));
-        f.getParentDirectory().createDirectory();
-        x.writeTo (f);
-    }
+    inline int percent (const juce::String& plugin)              { return sanitize (NineHandsSettings::getInt (file (plugin), "glowPercent", 100)); }
+    inline void setPercent (const juce::String& plugin, int pc)  { NineHandsSettings::setInt (file (plugin), "glowPercent", sanitize (pc)); }
 }
