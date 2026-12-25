@@ -22,9 +22,6 @@ public:
     static constexpr int numSizes = 3;
     NineHandsWindow::HostLock hostLock;     // fenetre du DAW : jamais sous 100 % ni au-dela de 150 % (plein ecran a part)
     juce::PopupMenu buildContextMenu (int learnIdx = -1);   // menu clic droit (aussi pour l'outil de controle des menus)
-    int  getScaleIndex() const;
-    void setScaleIndex (int idx);           // -1 = taille par defaut choisie
-    void applyScaleIndex (int idx);
     static int scaleWidth (int idx);        // largeur de la fenetre a chaque taille du menu
     NineHandsWindow::SizeKeeper sizeKeeper; // la fenetre garde la taille par defaut choisie
 

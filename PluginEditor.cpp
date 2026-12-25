@@ -3632,11 +3632,6 @@ public:
 
 //==============================================================================
 // menu : controleur, crossfader, jog, taille de la fenetre (comme les autres plugins NINE HANDS | DSP)
-static bool isDefaultSize (const SpinEditor* ed)
-{
-    return ed != nullptr && std::abs ((float) ed->getWidth() / (float) kRefW - kDefaultScale) < 0.02f;
-}
-
 static juce::String spinAssign (SpinProcessor& p, int param)
 {
     for (int i = 0; i < 128; ++i) if (p.ccMap[i].load() == param) return "CC " + juce::String (i);
@@ -3715,18 +3710,7 @@ juce::PopupMenu SpinContent::buildMenu()
     for (int i = 0; i < 4; ++i) skins.addItem (30 + i, skinNames[i], true, proc.theme.load() == i);
     m.addSubMenu ("Skin", skins);
 
-    const int cur = ed != nullptr ? ed->getScaleIndex() : -1;
-    const int def = WigaWindowSize::defaultIndex (SpinProcessor::settingsName(), SpinEditor::numSizes);
-    const char* names[SpinEditor::numSizes] = { "100 %", "125 %", "150 %" };
-    const int ids[SpinEditor::numSizes] = { 104, 102, 103 };
-    for (int i = 0; i < SpinEditor::numSizes; ++i)
-    {
-        size.addItem (ids[i], juce::String (names[i]) + (i == def ? "  (Default)" : ""), true, i == 0 ? isDefaultSize (ed) : cur == i);
-        defSizes.addItem (120 + i, names[i], true, i == def);
-    }
-    size.addSeparator();
-    size.addSubMenu ("Default Size", defSizes);
-    m.addSubMenu ("Plugin Size", size, ed == nullptr || ! ed->isFullScreen());
+    if (ed != nullptr) m.addSubMenu ("Plugin Size", ed->sizeKeeper.menu(), ! ed->isFullScreen());
     if (proc.wrapperType != juce::AudioProcessor::wrapperType_Standalone)   // application autonome : bouton Agrandir de la fenetre
         m.addItem (60, "Full Screen", ed != nullptr, ed != nullptr && ed->isFullScreen());
 
@@ -3758,6 +3742,7 @@ void SpinContent::showMenu()
             NineHandsSettings::setInt (WigaWindowSize::file (SpinProcessor::settingsName()), key, v);
         };
         auto* e = safe->findParentComponentOfClass<SpinEditor>();
+        if (e != nullptr && e->sizeKeeper.handle (r)) return;
         switch (r)
         {
             case 10: case 11: p.controller = r - 10; saveSetting ("controller", r - 10); break;
@@ -3803,13 +3788,6 @@ void SpinContent::showMenu()
                 saveSetting ("skin", r - 30);
                 if (e) e->rebuildContent();
                 break;
-            case 102: if (e) e->setScaleIndex (1); break;
-            case 103: if (e) e->setScaleIndex (2); break;
-            case 104: if (e) e->setScaleIndex (0); break;
-            case 120: case 121: case 122:
-                WigaWindowSize::setDefaultIndex (SpinProcessor::settingsName(), r - 120);
-                if (e) e->setScaleIndex (-1);
-                break;
             default: break;
         }
     });
@@ -3828,9 +3806,9 @@ SpinEditor::SpinEditor (SpinProcessor& p) : juce::AudioProcessorEditor (&p), pro
     // dans une fenetre Windows normale (Reduire / Agrandir / Fermer), meme si un ancien reglage avait garde le plein ecran
     if (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone) proc.uiFullScreen = false;
     else if (proc.uiFullScreen) openTicks = 6;
-    const int saved = juce::jlimit (-1, 2, proc.uiScaleIdx.load());
-    if (saved >= 0) setScaleIndex (saved);
-    else            applyScaleIndex (WigaWindowSize::defaultIndex (SpinProcessor::settingsName(), numSizes));
+    // taille de la fenetre : celle choisie pour elle (enregistree avec le projet), sinon la taille par defaut
+    sizeKeeper.open (*this, WigaWindowSize::file (SpinProcessor::settingsName()), proc.ownSize, { { 100, scaleWidth (0) }, { 125, scaleWidth (1) }, { 150, scaleWidth (2) } }, 2400,
+                     [this] (int w) { setSize (w, (int) std::lround ((double) w * kH / kW)); hostLock.enforce(); }, NineHandsWindow::SizeKeeper::byWidth);
     startTimerHz (30);
 }
 
@@ -4064,10 +4042,8 @@ void SpinEditor::timerCallback()
     content->tick();
     if (colourRebuildTicks > 0 && --colourRebuildTicks == 0) rebuildContent();
 
-    // fenetre du DAW : la taille par defaut choisie, meme si l'hote en remet une autre a l'ouverture
-    if (! fullScreen && openTicks == 0 && restoreTicks == 0 && ! proc.uiFullScreen && proc.wrapperType != juce::AudioProcessor::wrapperType_Standalone)
-        sizeKeeper.tick (*this, getWidth(), [this] { return scaleWidth (NineHandsWindow::openIndex (SpinProcessor::settingsName(), proc.uiScaleIdx.load(), numSizes)); },
-                         [this] (int) { applyScaleIndex (NineHandsWindow::openIndex (SpinProcessor::settingsName(), proc.uiScaleIdx.load(), numSizes)); });
+    // fenetre du DAW : sa taille est tenue et enregistree avec le projet (pas en plein ecran ni dans l'application autonome)
+    sizeKeeper.tick (fullScreen || openTicks > 0 || restoreTicks > 0 || proc.uiFullScreen || proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone);
 
     // plein ecran : placement de la fenetre de l'hote, suivi de l'ecran (deplacement, resolution)
     if (openTicks > 0 && --openTicks == 0 && ! fullScreen && isShowing()) toggleFullScreen();
@@ -4147,36 +4123,10 @@ void SpinEditor::resized()
     content->setBounds (0, 0, kW, kH);           // jamais de setSize ici (boucle avec l'hote a 125 / 150 %)
 }
 
-int SpinEditor::getScaleIndex() const
-{
-    const float s = (float) getWidth() / (float) kRefW;
-    for (int i = 1; i < numSizes; ++i) if (std::abs (s - kScales[i]) < 0.02f) return i;
-    return -1;
-}
-
-void SpinEditor::setScaleIndex (int idx)
-{
-    if (fullScreen)
-    {
-        if (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone) toggleFullScreen();
-        else { fullScreen = false; proc.uiFullScreen = false; normalLimits(); }
-    }
-    idx = juce::jlimit (-1, numSizes - 1, idx);
-    proc.uiScaleIdx = idx;
-    applyScaleIndex (idx < 0 ? WigaWindowSize::defaultIndex (SpinProcessor::settingsName(), numSizes) : idx);
-}
-
 int SpinEditor::scaleWidth (int idx)
 {
     idx = juce::jlimit (0, numSizes - 1, idx);
     return (int) std::lround (kRefW * (idx == 0 ? kDefaultScale : kScales[idx]));
-}
-
-void SpinEditor::applyScaleIndex (int idx)
-{
-    const int w = scaleWidth (idx);
-    setSize (w, (int) std::lround ((double) w * kH / kW));
-    hostLock.enforce();
 }
 
 juce::PopupMenu SpinEditor::buildContextMenu (int learnIdx)

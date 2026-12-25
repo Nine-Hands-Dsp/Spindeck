@@ -9,6 +9,7 @@
 #include <map>
 #include "Track.h"
 #include "Spokes.h"
+#include "NineHandsSize.h"
 
 namespace spin
 {
@@ -180,7 +181,7 @@ public:
     void loadDefaultMapping();
     void clearDefaultMapping();
     int  defaultMappingCount() const;
-    std::atomic<int> uiScaleIdx { -1 };      // taille choisie au menu de cette instance (-1 = taille par defaut), pas enregistree avec le projet
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
     bool uiFullScreen = false;                                 // plein ecran memorise avec le projet
 
     static juce::String settingsName() { return "Spindeck"; }

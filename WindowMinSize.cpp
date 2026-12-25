@@ -67,6 +67,18 @@ namespace wiga
 
         bool computeMinTrack (int& w, int& h) const { return computeTrack (minW, minH, w, h); }
 
+        // comme computeMinTrack, mais au moins la taille actuelle du plugin
+        bool computeNeeded (int& w, int& h) const
+        {
+            if (child == nullptr || ! IsWindow (child)) return false;
+            RECT cr {};
+            GetWindowRect (child, &cr);
+            const int lw = logicalWidth ? logicalWidth() : 0, pw = (int) (cr.right - cr.left), ph = (int) (cr.bottom - cr.top);
+            if (lw <= 0 || pw <= 0) return false;
+            const int lh = (int) ((double) ph * (double) lw / (double) pw + 0.5);
+            return computeTrack (std::max (minW, lw), std::max (minH, lh), w, h);
+        }
+
         static LRESULT CALLBACK proc (HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR ref)
         {
             const LRESULT r = DefSubclassProc (h, msg, wp, lp);
@@ -81,9 +93,9 @@ namespace wiga
                     mmi->ptMinTrackSize.x = std::max ((LONG) w,  mmi->ptMinTrackSize.x);
                     mmi->ptMinTrackSize.y = std::max ((LONG) hh, mmi->ptMinTrackSize.y);
 
-                    // et pas plus grande que la pédale à 100 %
+                    // et pas plus grande que la pédale à 100 % (sauf fenêtre agrandie : le plugin y prend toute la place)
                     int mw = 0, mh = 0;
-                    if (self->maxW > 0 && self->maxH > 0 && self->computeTrack (self->maxW, self->maxH, mw, mh))
+                    if (! IsZoomed (h) && self->maxW > 0 && self->maxH > 0 && self->computeTrack (self->maxW, self->maxH, mw, mh))
                     {
                         mmi->ptMaxTrackSize.x = std::max ((LONG) mw, mmi->ptMinTrackSize.x);
                         mmi->ptMaxTrackSize.y = std::max ((LONG) mh, mmi->ptMinTrackSize.y);
@@ -147,10 +159,41 @@ namespace wiga
         impl->maxH = logicalH;
     }
 
+    bool WindowMinSize::hostMaximized() const
+    {
+        return impl->root != nullptr && IsWindow (impl->root) && IsZoomed (impl->root);
+    }
+
+    bool WindowMinSize::windowMaximized (void* nativeHandle)
+    {
+        auto c = (HWND) nativeHandle;
+        if (c == nullptr || ! IsWindow (c)) return false;
+        auto r = GetAncestor (c, GA_ROOT);
+        return r != nullptr && r != c && GetMenu (r) == nullptr && IsZoomed (r);      // GetMenu : fenêtre principale du DAW (plugin ancré)
+    }
+
+    bool WindowMinSize::hostAvailableSize (int& logicalW, int& logicalH) const
+    {
+        HWND c = impl->child, r = impl->root;
+        if (c == nullptr || r == nullptr || ! IsWindow (c) || ! IsWindow (r)) return false;
+        RECT cw {}, rc {};
+        GetWindowRect (c, &cw);
+        GetClientRect (r, &rc);
+        POINT br { rc.right, rc.bottom };
+        ClientToScreen (r, &br);
+        const int lw = impl->logicalWidth ? impl->logicalWidth() : 0;
+        const int pw = (int) (cw.right - cw.left);
+        if (lw <= 0 || pw <= 0) return false;
+        const double ratio = (double) pw / (double) lw;          // pixels physiques par point JUCE
+        logicalW = (int) ((double) (br.x - cw.left) / ratio);
+        logicalH = (int) ((double) (br.y - cw.top) / ratio);
+        return logicalW > 0 && logicalH > 0;
+    }
+
     void WindowMinSize::enforceNow()
     {
         int w = 0, h = 0;
-        if (impl->root == nullptr || ! impl->computeMinTrack (w, h))
+        if (impl->root == nullptr || ! impl->computeNeeded (w, h))
             return;
         if (IsIconic (impl->root) || IsZoomed (impl->root))
             return;
@@ -184,5 +227,8 @@ namespace wiga
     void WindowMinSize::setMinimumSize (int, int) {}
     void WindowMinSize::setMaximumSize (int, int) {}
     void WindowMinSize::enforceNow() {}
+    bool WindowMinSize::hostMaximized() const { return false; }
+    bool WindowMinSize::windowMaximized (void*) { return false; }
+    bool WindowMinSize::hostAvailableSize (int&, int&) const { return false; }
 }
 #endif
