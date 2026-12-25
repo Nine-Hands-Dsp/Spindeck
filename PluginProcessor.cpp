@@ -1286,14 +1286,12 @@ void SpinProcessor::getStateInformation (juce::MemoryBlock& dest)
     xml->setAttribute ("midiLearn", mappingToString());
     xml->setAttribute ("midiLearnProject", true);
     xml->setAttribute ("unityFaders", true);          // ce projet a ses propres assignations (meme vides)
-    ownSize.save (*xml);
     copyXmlToBinary (*xml, dest);
 }
 
 void SpinProcessor::setStateInformation (const void* data, int size)
 {
     std::unique_ptr<juce::XmlElement> xml (getXmlFromBinary (data, size));
-    if (xml != nullptr) ownSize.load (*xml);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
     bool spokeLoad[2] {};
     while (auto* sp = xml->getChildByName ("SPOKES"))

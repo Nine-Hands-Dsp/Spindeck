@@ -3806,7 +3806,7 @@ SpinEditor::SpinEditor (SpinProcessor& p) : juce::AudioProcessorEditor (&p), pro
     // dans une fenetre Windows normale (Reduire / Agrandir / Fermer), meme si un ancien reglage avait garde le plein ecran
     if (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone) proc.uiFullScreen = false;
     else if (proc.uiFullScreen) openTicks = 6;
-    // taille de la fenetre : celle choisie pour elle (enregistree avec le projet), sinon la taille par defaut
+    // taille de la fenetre : celle choisie pour elle (le temps de la session), sinon la taille par defaut
     sizeKeeper.open (*this, WigaWindowSize::file (SpinProcessor::settingsName()), proc.ownSize, { { 100, scaleWidth (0) }, { 125, scaleWidth (1) }, { 150, scaleWidth (2) } }, 2400,
                      [this] (int w) { setSize (w, (int) std::lround ((double) w * kH / kW)); hostLock.enforce(); }, NineHandsWindow::SizeKeeper::byWidth);
     startTimerHz (30);
@@ -4042,7 +4042,7 @@ void SpinEditor::timerCallback()
     content->tick();
     if (colourRebuildTicks > 0 && --colourRebuildTicks == 0) rebuildContent();
 
-    // fenetre du DAW : sa taille est tenue et enregistree avec le projet (pas en plein ecran ni dans l'application autonome)
+    // fenetre du DAW : sa taille est tenue (pas en plein ecran ni dans l'application autonome)
     sizeKeeper.tick (fullScreen || openTicks > 0 || restoreTicks > 0 || proc.uiFullScreen || proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone);
 
     // plein ecran : placement de la fenetre de l'hote, suivi de l'ecran (deplacement, resolution)

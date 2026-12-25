@@ -181,7 +181,7 @@ public:
     void loadDefaultMapping();
     void clearDefaultMapping();
     int  defaultMappingCount() const;
-    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, le temps de la session
     bool uiFullScreen = false;                                 // plein ecran memorise avec le projet
 
     static juce::String settingsName() { return "Spindeck"; }
